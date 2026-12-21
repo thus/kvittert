@@ -1,0 +1,54 @@
+# The sign-in provider of compose.test.yaml, with the users of the tests.
+# Everyone's password is "password".
+issuer: http://dex-ledger-test.localhost:5606
+
+storage:
+  type: memory
+
+web:
+  http: 0.0.0.0:5606
+
+oauth2:
+  skipApprovalScreen: true
+
+enablePasswordDB: true
+
+staticClients:
+  - id: ledger
+    name: Regnskap
+    secret: ledger-test-secret
+    redirectURIs:
+      - http://ledger-test.localhost:8391/auth/callback
+    postLogoutRedirectURIs:
+      - http://ledger-test.localhost:8391/signed-out
+
+staticPasswords:
+  # Who makes the organization, by LEDGER_OPERATOR_EMAILS.
+  - email: ada@example.test
+    username: ada
+    name: Ada Admin
+    userID: ada
+    hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+  - email: kari@example.test
+    username: kari
+    name: Kari Kasserer
+    userID: kari
+    hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+  # Whose browser is in English.
+  - email: erin@example.test
+    username: erin
+    name: Erin English
+    userID: erin
+    hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+  # Who is invited, and removed.
+  - email: liv@example.test
+    username: liv
+    name: Liv Leaving
+    userID: liv
+    hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+  # Whom nobody has invited.
+  - email: nico@example.test
+    username: nico
+    name: Nico Nobody
+    userID: nico
+    hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"

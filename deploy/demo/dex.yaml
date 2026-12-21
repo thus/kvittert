@@ -1,0 +1,51 @@
+# The sign-in provider of compose.yaml. Everyone's password is "password".
+issuer: http://dex-ledger.localhost:5605
+
+storage:
+  type: memory
+
+web:
+  http: 0.0.0.0:5605
+
+oauth2:
+  skipApprovalScreen: true
+
+enablePasswordDB: true
+
+staticClients:
+  - id: ledger
+    name: Regnskap
+    secret: ledger-test-secret
+    redirectURIs:
+      - http://ledger.localhost:8390/auth/callback
+      - http://localhost:5190/auth/callback
+    postLogoutRedirectURIs:
+      - http://ledger.localhost:8390/signed-out
+      - http://localhost:5190/signed-out
+
+staticPasswords:
+  - email: ingrid.solberg@fau.example
+    username: ingrid.solberg
+    name: Ingrid Solberg
+    userID: ingrid.solberg
+    hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+  - email: henrik.aasen@fau.example
+    username: henrik.aasen
+    name: Henrik Aasen
+    userID: henrik.aasen
+    hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+  - email: marte.lunde@fau.example
+    username: marte.lunde
+    name: Marte Lunde
+    userID: marte.lunde
+    hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+  - email: jonas.strand@fau.example
+    username: jonas.strand
+    name: Jonas Strand
+    userID: jonas.strand
+    hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+  - email: nora.bakken@fau.example
+    username: nora.bakken
+    name: Nora Bakken
+    userID: nora.bakken
+    hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"

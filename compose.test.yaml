@@ -1,0 +1,64 @@
+# The stack the tests run against: that of compose.yaml with the users of
+# deploy/test/dex.yaml, in a project, volume, ports and hosts of its own, so
+# that both run at once and browsers keep their cookies apart. scripts/check
+# starts it from nothing and removes it in the end:
+#
+#   http://ledger-test.localhost:8391      the application
+#   http://dex-ledger-test.localhost:5606  the sign-in provider
+#   127.0.0.1:5504                         PostgreSQL, for cargo test
+#
+# By hand: docker compose -f compose.test.yaml up -d --wait --build, then
+# docker compose -f compose.test.yaml run --rm e2e.
+
+name: ledger-test
+
+services:
+  postgres:
+    extends: { file: compose.yaml, service: postgres }
+    ports: !override ["127.0.0.1:5504:5432"]
+
+  dex:
+    extends: { file: compose.yaml, service: dex }
+    volumes: !override ["./deploy/test/dex.yaml:/etc/dex/ledger.yaml:ro"]
+    ports: !override ["127.0.0.1:5606:5606"]
+    networks: !override
+      default:
+        aliases: ["dex-ledger-test.localhost"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:5606/healthz"]
+
+  app:
+    extends: { file: compose.yaml, service: app }
+    environment:
+      LEDGER_PUBLIC_URL: http://ledger-test.localhost:8391
+      LEDGER_OIDC_ISSUER: http://dex-ledger-test.localhost:5606
+      LEDGER_OPERATOR_EMAILS: oidc:ada@example.test
+    ports: !override ["127.0.0.1:8391:8080"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      dex: { condition: service_healthy }
+
+  # The end-to-end tests. On the stack's network rather than the host's, as
+  # browsers drop connections whenever the host's network changes. The ports
+  # the browsers reach on loopback are passed on by ui/e2e/forward.ts.
+  e2e:
+    image: mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
+    profiles: [e2e]
+    ipc: host
+    init: true
+    # What it writes into ui/ is its owner's; set these if that is not 1000.
+    user: "${E2E_UID:-1000}:${E2E_GID:-1000}"
+    working_dir: /ui
+    environment:
+      HOME: /tmp
+      CI: "${CI:-}"
+      LEDGER_URL: http://ledger-test.localhost:8391
+      E2E_FORWARD: 8391=app:8080 5606=dex:5606
+    # Browsers know this of such names by themselves; what else calls the
+    # application does not.
+    extra_hosts: ["ledger-test.localhost:127.0.0.1"]
+    volumes: ["./ui:/ui"]
+    command: ["npx", "playwright", "test"]
+
+volumes:
+  postgres:

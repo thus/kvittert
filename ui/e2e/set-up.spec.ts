@@ -1,0 +1,29 @@
+import { expect, test } from '@playwright/test'
+
+import { banner, expectSound, fillSignIn } from './pages.ts'
+
+test('makes the organization, by who the configuration names', async ({ page }) => {
+  await page.goto('/')
+  await fillSignIn(page, 'ada')
+  await expect(banner(page).getByText('Ada Admin')).toBeVisible()
+  await page.context().storageState({ path: 'test-results/ada.json' })
+  const me = (await (await page.request.get('/api/me')).json()) as { organizations: unknown[] }
+  test.skip(me.organizations.length > 0, 'made by an earlier run on this stack')
+
+  await expect(page.getByRole('heading', { level: 1, name: 'Kom i gang' })).toBeVisible()
+  await expect(banner(page).getByRole('link', { name: 'Personer' })).toHaveCount(0)
+  const name = page.getByLabel('Navn på organisasjonen')
+  await page.getByRole('button', { name: 'Opprett' }).click()
+  await expect(name).toBeFocused()
+  await expect(name).toHaveAccessibleDescription(/^Fyll ut navnet\./)
+  await expectSound(page)
+  await name.fill('FAU Solbakken')
+  await page.getByRole('button', { name: 'Opprett' }).click()
+
+  await expect(page).toHaveURL('/people')
+  await expect(page.getByText('Du er den eneste som har tilgang.')).toBeVisible()
+  await expectSound(page)
+  await banner(page).getByRole('link', { name: 'Regnskap' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'FAU Solbakken' })).toBeVisible()
+  await expectSound(page)
+})
