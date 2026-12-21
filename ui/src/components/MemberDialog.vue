@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { nextTick, onMounted, ref, useId, useTemplateRef } from 'vue'
+import { nextTick, ref, useId, useTemplateRef } from 'vue'
 
 import { api, ApiError, type Person, type Roles } from '../api'
 import { errorText, t } from '../text'
+import { useDialog } from '../useDialog'
 import { useAction } from '../useLoad'
 import RoleFields from './RoleFields.vue'
 
@@ -17,23 +18,14 @@ const emit = defineEmits<{ close: []; changed: []; removed: []; stale: [] }>()
 
 const id = useId()
 const path = `/api/organizations/${organization}/members/${person.id}`
-const dialog = useTemplateRef<HTMLDialogElement>('dialog')
 const keep = useTemplateRef<HTMLButtonElement>('keep')
 const roles = ref<Roles>({ treasurer: person.treasurer, administrator: person.administrator })
 /** Whether one is asked about removing them. */
 const removing = ref(false)
 const { busy, error, run } = useAction()
-
-onMounted(() => dialog.value?.showModal())
-
-/** Not while a change is under way, whose outcome is told here. Some browsers close it even so. */
-function closed() {
-  if (busy.value) dialog.value?.showModal()
-  else emit('close')
-}
-function cancel() {
-  if (!busy.value) dialog.value?.close()
-}
+const { hold, closed, close } = useDialog(busy, () => {
+  emit('close')
+})
 
 /** Makes a change. The list is out of date if they are not there. */
 async function change(action: () => Promise<void>): Promise<boolean> {
@@ -45,7 +37,7 @@ async function change(action: () => Promise<void>): Promise<boolean> {
 async function save() {
   if (await change(() => api.put(path, roles.value))) {
     emit('changed')
-    dialog.value?.close()
+    close()
   }
 }
 
@@ -59,18 +51,13 @@ async function askToRemove() {
 async function remove() {
   if (await change(() => api.delete(path))) {
     emit('removed')
-    dialog.value?.close()
+    close()
   }
 }
 </script>
 
 <template>
-  <dialog
-    ref="dialog"
-    :aria-labelledby="`${id}-heading`"
-    @cancel="busy && $event.preventDefault()"
-    @close="closed"
-  >
+  <dialog ref="dialog" :aria-labelledby="`${id}-heading`" @cancel="hold" @close="closed">
     <form v-if="!removing" class="stack" @submit.prevent="save">
       <h2 :id="`${id}-heading`">{{ t.changeWho(person.name) }}</h2>
       <p v-if="error" class="notice bad" role="alert">{{ errorText(error) }}</p>
@@ -80,7 +67,7 @@ async function remove() {
       </p>
       <div class="actions">
         <button type="button" class="btn danger apart" @click="askToRemove">{{ t.remove }}</button>
-        <button type="button" class="btn" :aria-disabled="busy" @click="cancel">
+        <button type="button" class="btn" :aria-disabled="busy" @click="close">
           {{ t.cancel }}
         </button>
         <button type="submit" class="btn primary" :aria-disabled="busy">{{ t.save }}</button>
@@ -91,7 +78,7 @@ async function remove() {
       <p v-if="error" class="notice bad" role="alert">{{ errorText(error) }}</p>
       <p>{{ self ? t.removeYourself : t.removeText }}</p>
       <div class="actions">
-        <button ref="keep" type="button" class="btn" :aria-disabled="busy" @click="cancel">
+        <button ref="keep" type="button" class="btn" :aria-disabled="busy" @click="close">
           {{ t.cancel }}
         </button>
         <button type="button" class="btn danger" :aria-disabled="busy" @click="remove">

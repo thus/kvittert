@@ -74,15 +74,20 @@ export class ApiError extends Error {
   }
 }
 
+/** With `body` as JSON, unless it is a file, which is sent as it is. */
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const file = body instanceof Blob
   let response: Response
   let text: string
   try {
     response = await fetch(path, {
       method,
       // Which no other site can send (REQUEST_HEADER of the server).
-      headers: { 'x-ledger-request': '1', 'content-type': 'application/json' },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      headers: {
+        'x-ledger-request': '1',
+        'content-type': file ? 'application/octet-stream' : 'application/json',
+      },
+      ...(body === undefined ? {} : { body: file ? body : JSON.stringify(body) }),
     })
     text = await response.text()
   } catch {

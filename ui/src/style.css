@@ -140,6 +140,24 @@ fieldset {
   font-size: 13px;
 }
 
+/* Digits below each other, and an amount never broken. */
+.amount {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* What something is, in a word, beside its name. */
+.tag {
+  padding: 1px 6px;
+  border-radius: var(--radius);
+  background: var(--sunken);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+
 .sr-only {
   position: absolute;
   width: 1px;

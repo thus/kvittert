@@ -1,15 +1,48 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onUnmounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 
+import ConfirmDiscard from './components/ConfirmDiscard.vue'
 import { changeLanguage, signOut, useMe, useOrganization } from './session'
 import { errorText, language, languageNames, t } from './text'
+import { anyUnsaved, asking, mayDiscard } from './unsaved'
 
 const me = useMe()
 const organization = useOrganization()
 const failure = ref<() => string>()
 const otherLanguage = computed(() => (language.value === 'en' ? 'nb' : 'en'))
 
+const route = useRoute()
+const pages = computed(() =>
+  organization
+    ? [
+        { path: '/', name: t.overview, shown: true },
+        { path: '/entries', name: t.entries, shown: true },
+        { path: '/events', name: t.events, shown: true },
+        { path: '/settings', name: t.settings, shown: organization.treasurer },
+        { path: '/people', name: t.people, shown: organization.administrator },
+      ].filter(({ shown }) => shown)
+    : [],
+)
+/** Whether `path` is the page shown, or has it below it. */
+const current = (path: string) =>
+  route.path === path
+    ? 'page'
+    : path !== '/' && route.path.startsWith(`${path}/`)
+      ? 'true'
+      : undefined
+
+// As the page is closed or left for another site, the browser asks itself.
+const hold = (event: BeforeUnloadEvent) => {
+  if (anyUnsaved()) event.preventDefault()
+}
+window.addEventListener('beforeunload', hold)
+onUnmounted(() => {
+  window.removeEventListener('beforeunload', hold)
+})
+
 async function leave() {
+  if (!(await mayDiscard())) return
   failure.value = undefined
   try {
     await signOut()
@@ -37,17 +70,27 @@ async function switchLanguage() {
         <img src="/favicon.svg" alt="" width="28" height="28" />{{ t.app }}
       </RouterLink>
       <span class="name">{{ me.name }}</span>
-      <nav v-if="organization?.administrator" :aria-label="t.menu">
-        <RouterLink to="/people" class="link">{{ t.people }}</RouterLink>
-      </nav>
       <button type="button" class="link" :lang="otherLanguage" @click="switchLanguage">
         {{ languageNames[otherLanguage] }}
       </button>
       <button type="button" class="link" @click="leave">{{ t.signOut }}</button>
     </div>
+    <nav v-if="pages.length > 0" :aria-label="t.menu">
+      <RouterLink
+        v-for="page in pages"
+        :key="page.path"
+        :to="page.path"
+        :aria-current="current(page.path)"
+      >
+        {{ page.name }}
+      </RouterLink>
+    </nav>
   </header>
   <p v-if="failure" class="notice bad" role="alert">{{ failure() }}</p>
-  <RouterView />
+  <RouterView v-slot="{ Component }">
+    <component :is="Component" :key="route.path" />
+  </RouterView>
+  <ConfirmDiscard v-if="asking" @answer="asking" />
 </template>
 
 <style scoped>
@@ -102,7 +145,33 @@ a.brand:hover {
 }
 
 nav {
-  display: contents;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 20px;
+  max-width: 1400px;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+
+nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  /* The page's own is ruled on the edge of the bar. */
+  margin-bottom: -1px;
+  border-bottom: 3px solid transparent;
+  padding-top: 3px;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+nav a:hover {
+  text-decoration: underline;
+}
+
+nav a[aria-current] {
+  border-color: var(--accent);
+  font-weight: 600;
 }
 
 .inner .link {
@@ -115,6 +184,15 @@ nav {
 
 /* Where it has no room beside the rest: on a line of its own, below, whole. */
 @media (max-width: 640px) {
+  nav {
+    gap: 0 14px;
+    padding: 0 16px;
+  }
+
+  nav a {
+    min-height: 44px;
+  }
+
   .inner {
     flex-wrap: wrap;
     row-gap: 0;

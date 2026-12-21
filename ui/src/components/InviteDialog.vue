@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, useId, useTemplateRef } from 'vue'
+import { computed, nextTick, ref, useId, useTemplateRef } from 'vue'
 
 import { api, ApiError, type MadeInvitation, type Roles } from '../api'
 import { errorText, formatMoment, t } from '../text'
+import { useDialog } from '../useDialog'
 import { useAction } from '../useLoad'
 import RoleFields from './RoleFields.vue'
 
@@ -11,28 +12,19 @@ const { organization } = defineProps<{ organization: string }>()
 const emit = defineEmits<{ close: []; made: [] }>()
 
 const id = useId()
-const dialog = useTemplateRef<HTMLDialogElement>('dialog')
 const field = useTemplateRef<HTMLInputElement>('field')
 const address = useTemplateRef<HTMLInputElement>('address')
 const name = ref('')
 const roles = ref<Roles>({ treasurer: false, administrator: false })
 const made = ref<MadeInvitation>()
 const { busy, error, run } = useAction()
+const { hold, closed, close } = useDialog(busy, () => {
+  emit('close')
+})
 const wrongName = computed(
   () => error.value instanceof ApiError && ['required', 'too_long'].includes(error.value.code),
 )
 const copied = ref<'yes' | 'no'>()
-
-onMounted(() => dialog.value?.showModal())
-
-/** Not while a change is under way, whose outcome is told here. Some browsers close it even so. */
-function closed() {
-  if (busy.value) dialog.value?.showModal()
-  else emit('close')
-}
-function cancel() {
-  if (!busy.value) dialog.value?.close()
-}
 
 async function make() {
   const body = { name: name.value, ...roles.value }
@@ -65,12 +57,7 @@ async function copy() {
 </script>
 
 <template>
-  <dialog
-    ref="dialog"
-    :aria-labelledby="`${id}-heading`"
-    @cancel="busy && $event.preventDefault()"
-    @close="closed"
-  >
+  <dialog ref="dialog" :aria-labelledby="`${id}-heading`" @cancel="hold" @close="closed">
     <form v-if="!made" class="stack" novalidate @submit.prevent="make">
       <h2 :id="`${id}-heading`">{{ t.inviteTitle }}</h2>
       <p v-if="error && !wrongName" class="notice bad" role="alert">{{ errorText(error) }}</p>
@@ -92,7 +79,7 @@ async function copy() {
       </div>
       <RoleFields v-model="roles" />
       <div class="actions">
-        <button type="button" class="btn" :aria-disabled="busy" @click="cancel">
+        <button type="button" class="btn" :aria-disabled="busy" @click="close">
           {{ t.cancel }}
         </button>
         <button type="submit" class="btn primary" :aria-disabled="busy">{{ t.makeLink }}</button>
@@ -115,7 +102,7 @@ async function copy() {
       </div>
       <p class="notice">{{ t.linkOnce }}</p>
       <div class="actions">
-        <button type="button" class="btn primary" @click="dialog?.close()">{{ t.close }}</button>
+        <button type="button" class="btn primary" @click="close">{{ t.close }}</button>
       </div>
     </div>
   </dialog>

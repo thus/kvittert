@@ -46,6 +46,10 @@ export function restoreLanguage(): void {
 export const formatMoment = (iso: string): string =>
   new Intl.DateTimeFormat(t.locale, { dateStyle: 'medium' }).format(new Date(iso))
 
+/** A day, such as "9. okt. 2026", of `2026-10-09`. */
+export const formatDay = (day: string): string =>
+  new Intl.DateTimeFormat(t.locale, { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(day))
+
 /** As "Kasserer og administrator", or "Kan se" for who has no role. */
 export function rolesText({ treasurer, administrator }: Roles): string {
   const names = [treasurer && t.roles.treasurer, administrator && t.roles.administrator]
