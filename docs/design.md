@@ -4,8 +4,7 @@ Accounts for a parents' council (FAU): what comes in and goes out, by account, c
 receipts, and a report for the yearly meeting. The stack and look are those of Årshjul: Axum, SQLx and
 PostgreSQL behind a Vue 3 UI.
 
-Status: step 1 of [what to build](#what-to-build-in-order) is built: sign-in, invitations and roles. The rest is to
-come.
+Status: steps 1 and 2 of [what to build](#what-to-build-in-order) are built. The rest is to come.
 
 ## Names
 
@@ -74,6 +73,16 @@ The People page therefore asks for a second one.
 
 Underneath, bookkeeping is double-entry: each entry has postings that add up to zero, which the database
 enforces. People never see debit and credit. Amounts are whole øre.
+
+### Correcting
+
+An entry is never changed, which the database refuses. To **correct** one, the treasurer changes a copy of it: the
+wrong one is reversed and the right one recorded, together, and the receipts are of both. To **reverse** one is to
+undo it only, with a reason. A reversal is an entry with an ID of its own, on the same day as what it undoes, so
+that nothing is left of it in any year or event. Receipts can be added to an entry later, but not removed.
+
+Accounts and categories are closed rather than deleted. An opening balance can be corrected, which is logged. What
+IDs begin with, and the first day of the accounts, are settled once something is recorded.
 
 ### Paying someone back
 

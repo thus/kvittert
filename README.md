@@ -9,8 +9,8 @@ receipts.
 - **UI** (`ui/`): Vue 3, TypeScript and Vite, with the look of Årshjul.
 - **PostgreSQL** holds everything. The server applies its migrations as it starts.
 
-[docs/design.md](docs/design.md) tells how it works, and what is to come. So far there is an organization, with
-people who are invited to it, and no accounts yet.
+[docs/design.md](docs/design.md) tells how it works, and what is to come. So far, the treasurer can record what
+comes in and goes out, with receipts, and correct it.
 
 ## Try it
 
