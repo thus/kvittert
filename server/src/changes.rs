@@ -15,6 +15,16 @@ pub(crate) enum Kind {
     Joined,
     RolesChanged,
     MemberRemoved,
+    SettingsChanged,
+    AccountMade,
+    AccountChanged,
+    CategoryMade,
+    CategoryChanged,
+    EventMade,
+    EventChanged,
+    EntryPosted,
+    EntryReversed,
+    ReceiptsAdded,
 }
 
 /// Adds what `user` does, in the transaction that does it.

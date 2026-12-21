@@ -2,6 +2,8 @@
 //! `LEDGER_TEST_DATABASE_URL` names. Each test has a database of its own,
 //! and people sign in at a fake provider.
 
+mod books;
+
 use std::{collections::HashMap, env, time::Duration};
 
 use axum::{
@@ -358,7 +360,8 @@ const ADMINISTRATOR: [bool; 2] = [false, true];
 
 const NO_ACCESS: &str = "/signed-out?reason=no_access&return_to=%2F";
 
-/// Every route of an organization, with some id where it takes one.
+/// Every route of an organization that only administrators may use, with some
+/// id where it takes one.
 fn organization_routes(path: &str) -> Vec<(Method, String)> {
     let id = Uuid::new_v4();
     [
@@ -540,7 +543,8 @@ async fn an_organization_exists_only_for_its_members() {
         let nobody = User("ledger_session=made-up".to_owned());
 
         let body = invitation("Liv", VIEWER);
-        for (method, route) in organization_routes(&other) {
+        let routes = organization_routes(&other);
+        for (method, route) in routes.into_iter().chain(books::routes(&other)) {
             let answer = app.call(&nobody, method.clone(), &route, body.clone());
             answer.await.refused(401, "unauthenticated");
             // To an administrator of another, as if it were not there.

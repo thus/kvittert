@@ -89,7 +89,7 @@ fn span(request: &Request) -> tracing::Span {
     tracing::debug_span!("request", method = %request.method(), route)
 }
 
-/// Deletes sessions and sign-ins past their time, now and every hour.
+/// Deletes sessions, sign-ins and unused receipts past their time, now and every hour.
 pub async fn clean_up(db: PgPool) {
     let mut hourly = tokio::time::interval(Duration::from_hours(1));
     loop {
@@ -100,7 +100,7 @@ pub async fn clean_up(db: PgPool) {
 
 pub async fn clean_up_once(db: &PgPool) {
     if let Err(error) = auth::delete_expired(db).await {
-        tracing::error!("cannot delete expired sessions: {error}");
+        tracing::error!("cannot delete what is past its time: {error}");
     }
 }
 
@@ -176,12 +176,14 @@ async fn no_store(mut response: Response) -> Response {
 
 async fn security_headers(mut response: Response) -> Response {
     let headers = response.headers_mut();
-    for (name, value) in [
-        (
-            header::CONTENT_SECURITY_POLICY,
+    // Receipts have one of their own.
+    headers
+        .entry(header::CONTENT_SECURITY_POLICY)
+        .or_insert(HeaderValue::from_static(
             "default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; \
              frame-ancestors 'none'",
-        ),
+        ));
+    for (name, value) in [
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         (HeaderName::from_static("x-robots-tag"), "noindex"),
         (header::REFERRER_POLICY, "same-origin"),

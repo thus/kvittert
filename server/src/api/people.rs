@@ -14,7 +14,7 @@ use sqlx::{PgConnection, Postgres, Transaction};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::{Json, Path, line};
+use super::{Json, Path, Right, line};
 use crate::{
     AppState,
     auth::Administrator,
@@ -111,27 +111,8 @@ async fn list(State(state): State<AppState>, by: Administrator) -> Result<Json<P
     }))
 }
 
-/// Begins a change of who has access, one at a time in each organization,
-/// by who may still make it as their turn comes.
 async fn begin(state: &AppState, by: &Administrator) -> Result<Transaction<'static, Postgres>> {
-    let mut tx = state.db.begin().await?;
-    // Not `for update`, which what refers to the organization would wait for.
-    sqlx::query("select from organizations where id = $1 for no key update")
-        .bind(by.organization)
-        .execute(&mut *tx)
-        .await?;
-    let still: Option<bool> = sqlx::query_scalar(
-        "select administrator from members where organization_id = $1 and user_id = $2",
-    )
-    .bind(by.organization)
-    .bind(by.id)
-    .fetch_optional(&mut *tx)
-    .await?;
-    match still {
-        Some(true) => Ok(tx),
-        Some(false) => Err(Error::Forbidden("not_allowed")),
-        None => Err(Error::NotFound),
-    }
+    super::begin(state, by.organization, by.id, Right::Administrator).await
 }
 
 /// Refuses a change that has left nobody to say who has access.

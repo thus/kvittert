@@ -73,6 +73,7 @@ impl FromRequestParts<AppState> for Viewer {
 pub(crate) struct Member {
     pub(crate) viewer: Viewer,
     pub(crate) organization: Uuid,
+    pub(crate) treasurer: bool,
     pub(crate) administrator: bool,
 }
 
@@ -88,8 +89,8 @@ impl FromRequestParts<AppState> for Member {
             .iter()
             .find_map(|(name, value)| (name == "organization").then(|| value.parse().ok())?)
             .ok_or(Error::NotFound)?;
-        let administrator = sqlx::query_scalar(
-            "select administrator from members where organization_id = $1 and user_id = $2",
+        let (treasurer, administrator) = sqlx::query_as(
+            "select treasurer, administrator from members where organization_id = $1 and user_id = $2",
         )
         .bind(organization)
         .bind(viewer.id)
@@ -99,6 +100,7 @@ impl FromRequestParts<AppState> for Member {
         Ok(Self {
             viewer,
             organization,
+            treasurer,
             administrator,
         })
     }
@@ -117,6 +119,29 @@ impl FromRequestParts<AppState> for Administrator {
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self> {
         let member = Member::from_request_parts(parts, state).await?;
         if member.administrator {
+            Ok(Self {
+                id: member.viewer.id,
+                organization: member.organization,
+            })
+        } else {
+            Err(Error::Forbidden("not_allowed"))
+        }
+    }
+}
+
+/// A member who keeps the accounts.
+#[derive(Clone, Debug)]
+pub(crate) struct Treasurer {
+    pub(crate) id: Uuid,
+    pub(crate) organization: Uuid,
+}
+
+impl FromRequestParts<AppState> for Treasurer {
+    type Rejection = Error;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self> {
+        let member = Member::from_request_parts(parts, state).await?;
+        if member.treasurer {
             Ok(Self {
                 id: member.viewer.id,
                 organization: member.organization,
@@ -251,11 +276,14 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Result<Res
     Ok(state.sign_in.sign_out(provider).await?)
 }
 
-/// Deletes sessions and sign-ins past their time.
+/// Deletes sessions and sign-ins past their time, and receipts that were never
+/// recorded with anything.
 pub(crate) async fn delete_expired(db: &PgPool) -> Result<()> {
     for table in [
         "delete from sessions where expires_at <= now()",
         "delete from login_callbacks where expires_at <= now()",
+        "delete from receipts r where r.uploaded_at <= now() - interval '1 day'
+             and not exists (select from entry_receipts e where e.receipt_id = r.id)",
     ] {
         sqlx::query(table).execute(db).await?;
     }

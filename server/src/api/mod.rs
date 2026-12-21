@@ -1,7 +1,10 @@
 //! The JSON API under `/api`.
 
+mod books;
+mod entries;
 mod organizations;
 mod people;
+mod receipts;
 
 use axum::{
     Router,
@@ -12,6 +15,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use sign_in::Provider;
+use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::{
@@ -36,12 +40,19 @@ impl<T: Serialize> IntoResponse for Json<T> {
 #[from_request(via(axum::extract::Path), rejection(Error))]
 struct Path<T>(T);
 
+#[derive(FromRequestParts)]
+#[from_request(via(axum::extract::Query), rejection(Error))]
+struct Query<T>(T);
+
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/me", get(me))
         .route("/me/language", put(set_language))
         .merge(organizations::routes())
         .merge(people::routes())
+        .merge(books::routes())
+        .merge(entries::routes())
+        .merge(receipts::routes())
         .fallback(async || Error::NotFound)
 }
 
@@ -103,6 +114,54 @@ async fn set_language(
         .execute(&state.db)
         .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// What a change takes to make.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Right {
+    Treasurer,
+    Administrator,
+}
+
+/// Begins a change of an organization, one at a time in each, by `user`, who
+/// may still make it as their turn comes.
+async fn begin(
+    state: &AppState,
+    organization: Uuid,
+    user: Uuid,
+    right: Right,
+) -> Result<Transaction<'static, Postgres>> {
+    let mut tx = state.db.begin().await?;
+    // Not `for update`, which what refers to the organization would wait for.
+    sqlx::query("select from organizations where id = $1 for no key update")
+        .bind(organization)
+        .execute(&mut *tx)
+        .await?;
+    let still: Option<(bool, bool)> = sqlx::query_as(
+        "select treasurer, administrator from members
+         where organization_id = $1 and user_id = $2",
+    )
+    .bind(organization)
+    .bind(user)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (treasurer, administrator) = still.ok_or(Error::NotFound)?;
+    let may = match right {
+        Right::Treasurer => treasurer,
+        Right::Administrator => administrator,
+    };
+    if may {
+        Ok(tx)
+    } else {
+        Err(Error::Forbidden("not_allowed"))
+    }
+}
+
+/// As `line`, of what need not be there.
+fn optional_line(field: &'static str, text: Option<&str>, most: usize) -> Result<Option<String>> {
+    text.filter(|text| !text.trim().is_empty())
+        .map(|text| line(field, text, most))
+        .transpose()
 }
 
 /// A line of text, with no more than single spaces, that must not be empty:

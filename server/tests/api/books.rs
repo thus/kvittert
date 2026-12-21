@@ -1,0 +1,508 @@
+//! Accounts, categories, events, entries and receipts.
+
+use super::*;
+
+const PDF: &[u8] = b"%PDF-1.7 a receipt";
+
+/// Every route of an organization's accounts, with some id where it takes
+/// one.
+pub(crate) fn routes(path: &str) -> Vec<(Method, String)> {
+    let id = Uuid::new_v4();
+    [
+        (Method::GET, "books".to_owned()),
+        (Method::GET, "entries".to_owned()),
+        (Method::GET, format!("entries/{id}")),
+        (Method::GET, format!("receipts/{id}")),
+    ]
+    .map(|(method, route)| (method, format!("{path}/{route}")))
+    .into_iter()
+    .chain(changes(path))
+    .collect()
+}
+
+/// Those that only the treasurer may use.
+fn changes(path: &str) -> Vec<(Method, String)> {
+    let id = Uuid::new_v4();
+    [
+        (Method::PUT, "settings".to_owned()),
+        (Method::POST, "accounts".to_owned()),
+        (Method::PUT, format!("accounts/{id}")),
+        (Method::POST, "categories".to_owned()),
+        (Method::PUT, format!("categories/{id}")),
+        (Method::POST, "events".to_owned()),
+        (Method::PUT, format!("events/{id}")),
+        (Method::POST, "entries".to_owned()),
+        (Method::POST, format!("entries/{id}/reversal")),
+        (Method::POST, format!("entries/{id}/receipts")),
+        (Method::POST, "receipts?name=a.pdf".to_owned()),
+    ]
+    .map(|(method, route)| (method, format!("{path}/{route}")))
+    .to_vec()
+}
+
+/// An organization with a treasurer, kari, and something to record with.
+struct Books<'a> {
+    app: &'a App,
+    ada: User,
+    kari: User,
+    path: String,
+    bank: String,
+    food: String,
+    sales: String,
+    fair: String,
+}
+
+impl<'a> Books<'a> {
+    async fn new(app: &'a App) -> Self {
+        let (ada, path) = app.organization().await;
+        let kari = app.join(&ada, &path, "kari", TREASURER).await;
+        let make = async |what: &str, new: Value| {
+            let made = app.post(&kari, &format!("{path}/{what}"), new).await.ok();
+            made.json()["id"].as_str().unwrap().to_owned()
+        };
+        let bank = json!({"kind": "bank", "name": "Brukskonto", "opening": 100_000});
+        let (bank, food, sales, fair) = (
+            make("accounts", bank).await,
+            make("categories", json!({"kind": "expense", "name": "Mat"})).await,
+            make("categories", json!({"kind": "income", "name": "Kiosk"})).await,
+            make("events", json!({"name": "Høstfest", "day": "2026-10-10"})).await,
+        );
+        Self {
+            app,
+            ada,
+            kari,
+            path,
+            bank,
+            food,
+            sales,
+            fair,
+        }
+    }
+
+    /// Something bought for the event, with nothing to show for it.
+    fn expense(&self, amount: i64) -> Value {
+        json!({
+            "id": Uuid::new_v4(),
+            "kind": "expense",
+            "day": "2026-10-09",
+            "description": "Pølser",
+            "party": "Liv",
+            "noReceipt": "Borte",
+            "account": self.bank,
+            "lines": [{"category": self.food, "event": self.fair, "amount": amount}],
+            "receipts": [],
+        })
+    }
+
+    async fn post(&self, route: &str, body: Value) -> Answer {
+        let path = format!("{}/{route}", self.path);
+        self.app.post(&self.kari, &path, body).await
+    }
+
+    async fn get(&self, route: &str) -> Value {
+        let path = format!("{}/{route}", self.path);
+        self.app.get(&self.kari, &path).await.ok().json()
+    }
+
+    /// Records `entry`, and returns its id.
+    async fn record(&self, entry: Value) -> String {
+        let made = self.post("entries", entry).await.ok().json();
+        made["id"].as_str().unwrap().to_owned()
+    }
+
+    async fn upload(&self, name: &str, content: &'static [u8]) -> Answer {
+        let request = Request::post(format!("{}/receipts?name={name}", self.path))
+            .header(header::COOKIE, &self.kari.0)
+            .header(REQUEST_HEADER, "1")
+            .body(Body::from(content))
+            .unwrap();
+        self.app.send(request).await
+    }
+
+    async fn receipt(&self) -> String {
+        let made = self.upload("kvittering.pdf", PDF).await.ok().json();
+        made["id"].as_str().unwrap().to_owned()
+    }
+
+    async fn balance(&self) -> i64 {
+        self.get("books").await["accounts"][0]["balance"]
+            .as_i64()
+            .unwrap()
+    }
+}
+
+/// `entry` with `key` set to `value`.
+fn with(mut entry: Value, key: &str, value: Value) -> Value {
+    entry[key] = value;
+    entry
+}
+
+#[tokio::test]
+async fn what_comes_in_and_goes_out_is_recorded() {
+    with_app(async |app| {
+        let books = Books::new(app).await;
+        let receipt = books.receipt().await;
+        let split = json!([
+            {"category": books.food, "event": books.fair, "amount": 12_050},
+            {"category": books.food, "event": null, "amount": 950},
+        ]);
+        let expense = with(books.expense(1), "lines", split);
+        let expense = with(expense, "receipts", json!([receipt]));
+        let paid = books.record(expense).await;
+        let income = with(books.expense(1), "kind", json!("income"));
+        let income = with(
+            income,
+            "lines",
+            json!([{"category": books.sales, "event": books.fair, "amount": 50_000}]),
+        );
+        books.record(with(income, "party", json!(" "))).await;
+
+        let paid = books.get(&format!("entries/{paid}")).await;
+        assert_eq!(paid["number"], 1);
+        assert_eq!(paid["total"], -13_000);
+        assert_eq!(paid["lines"][0]["amount"], -12_050);
+        assert_eq!(paid["lines"][1]["event"], Value::Null);
+        assert_eq!(paid["party"], "Liv");
+        assert_eq!(paid["recordedBy"], "kari");
+        assert_eq!(paid["receipts"][0]["mediaType"], "application/pdf");
+        // Of no use beside a receipt.
+        assert_eq!(paid["noReceipt"], Value::Null);
+        let entries = books.get("entries?year=2026").await;
+        assert_eq!(entries[0]["number"], 2);
+        assert_eq!(entries[0]["total"], 50_000);
+        assert_eq!(entries[0]["party"], Value::Null);
+        assert_eq!(books.get("entries?year=2025").await, json!([]));
+        assert_eq!(books.balance().await, 137_000);
+        let event = &books.get("books").await["events"][0];
+        assert_eq!(
+            (&event["income"], &event["expenses"]),
+            (&json!(50_000), &json!(12_050))
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_entry_is_recorded_once_and_numbers_have_no_gaps() {
+    with_app(async |app| {
+        let books = Books::new(app).await;
+        // Sent again, as the answer never came.
+        let entry = books.expense(100);
+        let (first, second) = tokio::join!(
+            books.post("entries", entry.clone()),
+            books.post("entries", entry.clone())
+        );
+        assert_eq!(first.ok().json(), second.ok().json());
+        // One that comes to nothing takes no number.
+        let unknown = with(books.expense(100), "receipts", json!([Uuid::new_v4()]));
+        books
+            .post("entries", unknown)
+            .await
+            .refused(422, "receipt_gone");
+        let many = (0..8).map(|_| books.post("entries", books.expense(100)));
+        for answer in futures(many).await {
+            answer.ok();
+        }
+        let mut numbers: Vec<i64> = books
+            .get("entries")
+            .await
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["number"].as_i64().unwrap())
+            .collect();
+        numbers.sort_unstable();
+        assert_eq!(numbers, (1..=9).collect::<Vec<_>>());
+        assert_eq!(books.balance().await, 100_000 - 900);
+    })
+    .await;
+}
+
+/// All of `all`, at once.
+async fn futures<T>(all: impl Iterator<Item = impl Future<Output = T>>) -> Vec<T> {
+    let mut all: Vec<_> = all.map(|one| (Box::pin(one), None)).collect();
+    std::future::poll_fn(|context| {
+        let mut waiting = false;
+        for (one, answer) in &mut all {
+            if answer.is_none() {
+                match one.as_mut().poll(context) {
+                    std::task::Poll::Ready(got) => *answer = Some(got),
+                    std::task::Poll::Pending => waiting = true,
+                }
+            }
+        }
+        if waiting {
+            std::task::Poll::Pending
+        } else {
+            std::task::Poll::Ready(())
+        }
+    })
+    .await;
+    all.into_iter().filter_map(|(_, answer)| answer).collect()
+}
+
+#[tokio::test]
+async fn a_mistake_is_reversed_and_recorded_anew() {
+    with_app(async |app| {
+        let books = Books::new(app).await;
+        let receipt = books.receipt().await;
+        let wrong = with(books.expense(500), "receipts", json!([receipt]));
+        let wrong_id = books.record(wrong.clone()).await;
+        // A receipt is of one entry, until that is reversed.
+        let other = with(books.expense(500), "receipts", json!([receipt]));
+        books
+            .post("entries", other)
+            .await
+            .refused(422, "receipt_gone");
+
+        let right = with(books.expense(700), "corrects", json!(wrong_id));
+        let right = with(right, "receipts", json!([receipt]));
+        let right_id = books.record(right).await;
+        assert_eq!(books.balance().await, 100_000 - 700);
+        let wrong = books.get(&format!("entries/{wrong_id}")).await;
+        assert_eq!(wrong["correctedBy"]["number"], 3);
+        assert_eq!(wrong["reversedBy"]["number"], 2);
+        assert_eq!(wrong["total"], -500);
+        assert_eq!(wrong["receipts"][0]["id"], json!(receipt));
+        let reversal = wrong["reversedBy"]["id"].as_str().unwrap();
+        let reversal = books.get(&format!("entries/{reversal}")).await;
+        assert_eq!(reversal["kind"], "reversal");
+        assert_eq!(reversal["total"], 500);
+        assert_eq!(reversal["day"], "2026-10-09");
+        assert_eq!(reversal["reverses"]["number"], 1);
+
+        // Neither twice, nor of a reversal.
+        let undo = || json!({"id": Uuid::new_v4(), "reason": "Ført to ganger"});
+        for id in [&json!(wrong_id), &reversal["id"]] {
+            let route = format!("entries/{}/reversal", id.as_str().unwrap());
+            books
+                .post(&route, undo())
+                .await
+                .refused(409, "already_reversed");
+        }
+        let again = with(books.expense(1), "corrects", json!(wrong_id));
+        books
+            .post("entries", again)
+            .await
+            .refused(409, "already_reversed");
+        let route = format!("entries/{right_id}/reversal");
+        let no_reason = with(undo(), "reason", json!(" "));
+        books.post(&route, no_reason).await.refused(422, "required");
+        books.post(&route, undo()).await.ok();
+        assert_eq!(books.balance().await, 100_000);
+        let event = &books.get("books").await["events"][0];
+        assert_eq!(event["expenses"], 0);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_entry_that_makes_no_sense_is_refused() {
+    with_app(async |app| {
+        let books = Books::new(app).await;
+        let other = app.another_organization(&books.ada).await;
+        let ada_id = app.id(&books.ada).await;
+        app.put(&books.ada, &format!("{other}/members/{ada_id}"), roles([true, true]))
+            .await
+            .ok();
+        let theirs = json!({"kind": "bank", "name": "Deres", "opening": 0});
+        let theirs = app
+            .post(&books.ada, &format!("{other}/accounts"), theirs)
+            .await
+            .ok()
+            .json()["id"]
+            .clone();
+        let of = |category: &str, amount: i64| json!([{"category": category, "event": null, "amount": amount}]);
+        let good = || books.expense(100);
+        for (entry, code) in [
+            (with(good(), "description", json!("")), "required"),
+            (with(good(), "noReceipt", Value::Null), "required"),
+            (with(good(), "day", json!("2026-07-31")), "before_start"),
+            (with(good(), "day", json!("2099-01-01")), "in_future"),
+            (with(good(), "account", theirs), "unknown"),
+            (with(good(), "account", json!(books.food)), "unknown"),
+            // Of the other way.
+            (with(good(), "lines", of(&books.sales, 100)), "unknown"),
+            (with(good(), "lines", of(&books.food, 0)), "not_an_amount"),
+            (with(good(), "lines", of(&books.food, -5)), "not_an_amount"),
+            (
+                with(good(), "lines", of(&books.food, i64::MAX)),
+                "not_an_amount",
+            ),
+            (with(good(), "lines", json!([])), "too_many"),
+        ] {
+            books.post("entries", entry).await.refused(422, code);
+        }
+        assert_eq!(books.get("entries").await, json!([]));
+        assert_eq!(books.get("books").await["used"], false);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn what_is_recorded_is_kept_for_good() {
+    with_app(async |app| {
+        let books = Books::new(app).await;
+        let receipt = books.receipt().await;
+        books
+            .record(with(books.expense(100), "receipts", json!([receipt])))
+            .await;
+        for change in [
+            "update entries set day = day - 1",
+            "delete from entries",
+            "update postings set amount = amount * 2",
+            "delete from postings",
+            "truncate postings",
+            "delete from entry_receipts",
+            "update receipts set name = 'x'",
+            "delete from receipts",
+            // Nor is anything added to it later.
+            "insert into postings select entry_id, line + 10, organization_id, account_id,
+                                         category_id, event_id, amount from postings",
+            // What does not balance is not recorded at all.
+            "insert into entries (organization_id, number, kind, day, description, created_by)
+             select organization_id, 99, kind, day, description, created_by from entries",
+        ] {
+            let done = sqlx::query(change).execute(&app.db).await;
+            assert!(done.is_err(), "{change}");
+        }
+        assert_eq!(books.balance().await, 99_900);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn receipts_are_files_that_browsers_only_show() {
+    with_app(async |app| {
+        let books = Books::new(app).await;
+        books
+            .upload("side.pdf", b"<script>alert(1)</script>")
+            .await
+            .refused(422, "not_a_receipt");
+        let receipt = books.upload("p%C3%B8lser%0A.jpg", PDF).await.ok().json();
+        assert_eq!(receipt["name"], "pølser .jpg");
+        let id = receipt["id"].as_str().unwrap();
+        let path = format!("{}/receipts/{id}", books.path);
+        let shown = app.get(&books.kari, &path).await.ok();
+        assert_eq!(shown.body, PDF);
+        // What it is, rather than what its name says.
+        assert_eq!(shown.headers[header::CONTENT_TYPE], "application/pdf");
+        assert_eq!(shown.headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+        assert_eq!(shown.headers[header::CACHE_CONTROL], "no-store");
+        assert_eq!(
+            shown.headers[header::CONTENT_DISPOSITION],
+            "inline; filename*=UTF-8''p%C3%B8lser%20.jpg"
+        );
+        let large = Request::post(format!("{}/receipts?name=a.pdf", books.path))
+            .header(header::COOKIE, &books.kari.0)
+            .header(REQUEST_HEADER, "1")
+            .body(Body::from(vec![0; 20 * 1024 * 1024 + 1]))
+            .unwrap();
+        app.send(large).await.refused(413, "too_large");
+
+        // One that turns up later, and one that is never used.
+        let entry = books.record(books.expense(100)).await;
+        let more = json!({"receipts": [id]});
+        books
+            .post(&format!("entries/{entry}/receipts"), more)
+            .await
+            .ok();
+        let unused = books.receipt().await;
+        sqlx::raw_sql(
+            "alter table receipts disable trigger receipts_stay;
+                       update receipts set uploaded_at = now() - interval '2 days';
+                       alter table receipts enable trigger receipts_stay",
+        )
+        .execute(&app.db)
+        .await
+        .unwrap();
+        clean_up_once(&app.db).await;
+        app.get(&books.kari, &path).await.ok();
+        app.get(&books.kari, &format!("{}/receipts/{unused}", books.path))
+            .await
+            .refused(404, "not_found");
+        let entry = books.get(&format!("entries/{entry}")).await;
+        assert_eq!(entry["receipts"][0]["id"], json!(id));
+        assert_eq!(entry["noReceipt"], "Borte");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn only_the_treasurer_records_and_all_can_see() {
+    with_app(async |app| {
+        let books = Books::new(app).await;
+        let entry = books.record(books.expense(100)).await;
+        let jonas = app.join(&books.ada, &books.path, "jonas", VIEWER).await;
+        // An administrator is not the treasurer.
+        for user in [&jonas, &books.ada] {
+            for route in ["books", "entries", &format!("entries/{entry}")] {
+                app.get(user, &format!("{}/{route}", books.path)).await.ok();
+            }
+            for (method, route) in changes(&books.path) {
+                app.call(user, method, &route, books.expense(100))
+                    .await
+                    .refused(403, "not_allowed");
+            }
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn what_entries_are_recorded_with_can_change() {
+    with_app(async |app| {
+        let books = Books::new(app).await;
+        let put = async |route: String, new: Value| {
+            let path = format!("{}/{route}", books.path);
+            app.put(&books.kari, &path, new).await
+        };
+        let settings = |prefix: &str, begins: &str| json!({"prefix": prefix, "begins": begins});
+        for (wrong, code) in [
+            (settings("FAU 1", "2026-08-01"), "not_a_prefix"),
+            (settings("", "2026-08-01"), "not_a_prefix"),
+            (settings("FAU", "2026-08-02"), "not_first_day"),
+        ] {
+            put("settings".to_owned(), wrong).await.refused(422, code);
+        }
+        let new = settings("sol", "2026-08-01");
+        put("settings".to_owned(), new.clone()).await.ok();
+        assert_eq!(books.get("books").await["prefix"], "SOL");
+
+        let account = json!({"kind": "bank", "name": "Drift", "opening": 5, "closed": true});
+        put(format!("accounts/{}", books.bank), account).await.ok();
+        let changed = &books.get("books").await["accounts"][0];
+        assert_eq!(
+            (&changed["name"], &changed["balance"]),
+            (&json!("Drift"), &json!(5))
+        );
+        let negative = json!({"kind": "cash", "name": "Kasse", "opening": -1});
+        books
+            .post("accounts", negative)
+            .await
+            .refused(422, "not_an_amount");
+        // Names are told apart, whatever their case, within each kind.
+        let same = |kind: &str| json!({"kind": kind, "name": "mat"});
+        books
+            .post("categories", same("expense"))
+            .await
+            .refused(409, "name_taken");
+        books.post("categories", same("income")).await.ok();
+        let category = json!({"name": "Mat og drikke", "closed": false});
+        put(format!("categories/{}", books.food), category)
+            .await
+            .ok();
+        let event = json!({"name": "Vinterfest", "day": "2027-01-10"});
+        put(format!("events/{}", books.fair), event.clone())
+            .await
+            .ok();
+        put(format!("events/{}", Uuid::new_v4()), event)
+            .await
+            .refused(404, "not_found");
+
+        // The ID of what is recorded is in the bank.
+        books.record(books.expense(100)).await;
+        put("settings".to_owned(), new).await.refused(409, "in_use");
+    })
+    .await;
+}
