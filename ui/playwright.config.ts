@@ -10,6 +10,8 @@ export default defineConfig({
   workers: 4,
   forbidOnly: Boolean(process.env.CI),
   retries: 0,
+  // For a machine busy with other work: axe takes much of it. What hangs is found by actionTimeout.
+  timeout: 120_000,
   reporter: 'list',
   use: {
     baseURL: process.env.LEDGER_URL ?? 'http://ledger-test.localhost:8391',

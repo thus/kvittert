@@ -18,7 +18,7 @@ test.beforeEach(async ({ page }, { title }) => {
   }
 })
 
-test('invites Kari, who then keeps the accounts but not the people', async ({ page, browser }) => {
+test('makes a link to send, and copies it', async ({ page }) => {
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.goto('/')
   await banner(page).getByRole('link', { name: 'Personer' }).click()
@@ -30,11 +30,11 @@ test('invites Kari, who then keeps the accounts but not the people', async ({ pa
   await expect(name).toBeFocused()
   await expect(name).toHaveAccessibleDescription(/^Fyll ut navnet\./)
   await expectSound(page)
-  await name.fill('Kari fra 3B')
+  await name.fill('Per fra 4A')
   await dialog.getByRole('checkbox', { name: 'Kasserer' }).check()
   await dialog.getByRole('button', { name: 'Lag lenke' }).click()
 
-  const made = page.getByRole('dialog', { name: 'Lenke til Kari fra 3B' })
+  const made = page.getByRole('dialog', { name: 'Lenke til Per fra 4A' })
   await expect(made.getByLabel('Lenke', { exact: true })).toBeFocused()
   await made.getByRole('button', { name: 'Kopier' }).click()
   await expect(made.getByRole('status')).toHaveText('Kopiert.')
@@ -44,8 +44,13 @@ test('invites Kari, who then keeps the accounts but not the people', async ({ pa
   await made.getByRole('button', { name: 'Lukk' }).click()
   await expect(page.getByRole('button', { name: 'Inviter', exact: true })).toBeFocused()
   const invitation = group(page, /^Ubrukte/).getByRole('listitem')
-  await expect(invitation.filter({ hasText: 'Kari fra 3B' })).toContainText('Laget av Ada Admin')
+  await expect(invitation.filter({ hasText: 'Per fra 4A' })).toContainText('Laget av Ada Admin')
+  await page.getByRole('button', { name: 'Trekk tilbake invitasjonen til Per fra 4A' }).click()
+  await expect(page.getByRole('status')).toContainText('Per fra 4A')
+})
 
+test('lets Kari in, who then keeps the accounts but not the people', async ({ page, browser }) => {
+  const link = await invite(page, 'Kari fra 3B', ['Kasserer'])
   // Kari opens it, and signs in.
   const kari = await elsewhere(browser)
   await kari.goto(link)
