@@ -197,7 +197,7 @@ export const nb = {
       'Serveren svarte ikke som den skulle, så det er ikke sikkert om bilaget ble ført. Prøv igjen: det føres bare én gang.',
     reversedBefore:
       'Bilaget ble ført tilbake forrige gang du prøvde, med det du skrev da. Endringen etterpå er ikke med.',
-    notCopied: 'ID‑en ble ikke kopiert. Merk den, og kopier selv.',
+    notCopied: 'Bilagets ID ble ikke kopiert. Merk den, og kopier selv.',
     seeRecorded: 'Åpne det som er ført',
     noReceipts: 'Ingen kvitteringer.',
     wrong: {
@@ -244,9 +244,10 @@ export const nb = {
     closedHint: 'Den kan ikke velges på nye bilag, men blir stående på de gamle.',
     isClosed: 'Avsluttet',
     ids: 'ID og år',
-    idsHint: 'Kan ikke endres etter at det første bilaget er ført, for ID‑en står i banken.',
+    idsHint:
+      'Kan ikke endres etter at det første bilaget er ført, siden bilagenes ID står i banken.',
     prefix: 'Bokstaver foran nummeret',
-    prefixExample: (id: string) => `ID‑ene blir som ${id}`,
+    prefixExample: (id: string) => `Bilagene får ID som ${id}`,
     begins: 'Første dag i regnskapet',
     beginsHint: 'Den første i en måned. Hvert år begynner i samme måned.',
     saved: 'Lagret.',
