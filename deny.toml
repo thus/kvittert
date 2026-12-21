@@ -1,0 +1,37 @@
+# Checks of the dependency graph by cargo deny, in scripts/check.
+
+[advisories]
+version = 2
+# Both come with openidconnect, with no release of it without them. Remove
+# each once there is one.
+ignore = [
+    { id = "RUSTSEC-2023-0071", reason = "timing leaks of RSA private keys: the server has none, it verifies ID tokens with the provider's public keys" },
+    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained; no vulnerability is known" },
+]
+
+[licenses]
+version = 2
+# Permissive licenses only.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.9
+
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
