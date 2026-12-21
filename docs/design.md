@@ -26,6 +26,12 @@ and the settings, which begin with `LEDGER_`.
 | When things count    | When money moves. What is still to be paid is listed beside the result                  |
 | History              | What is posted is never changed or deleted, but reversed and recorded again             |
 
+The accounts begin on 1 August 2026, with the balances of that day. What has happened since is recorded
+afterwards, so that the first yearly report is whole.
+
+Everything is recorded by hand. Importing the bank's CSV, and matching payments by ID, is left for if that turns
+out to be too much work.
+
 Left out: claims from parents, payment files, invoicing, payroll, VAT and direct connections to the bank.
 
 ## Who may do what
@@ -176,11 +182,4 @@ those it covers. Whether it covers a small FAU is not settled, but five years is
 5. Checking against the bank, closing a year, and exports.
 6. Server setup with backups.
 
-Later: importing the bank's CSV, matching payments by ID and amount; a choice of organization; links to Årshjul.
-
-## Open questions
-
-- **When do the accounts begin?** Suggested: 1 August 2026, with balances from the bank on that day, and what has
-  happened since recorded afterwards, so that the first yearly report is whole.
-- **Does the bank's export have the message field?** It decides whether an import can match by ID. A sample file
-  with made-up or removed names would answer it.
+Later: a choice of organization, and links to Årshjul.
