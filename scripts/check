@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# The full check: formatting, lints, dependencies, unit, integration and
+# end-to-end tests. Needs Docker. The tests run against the stack of
+# compose.test.yaml, started from nothing and removed in the end, unless
+# KEEP=1, which leaves it running to look into.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+E2E_UID=$(id -u) E2E_GID=$(id -g)
+export E2E_UID E2E_GID
+
+stack() { docker compose -p ledger-test -f compose.test.yaml "$@"; }
+
+server() {
+    cargo fmt --check
+    cargo clippy --locked --all-targets -- -D warnings
+    cargo deny --locked check
+}
+
+ui() (
+    cd ui
+    npm ci --no-audit --no-fund
+    npm run format:check
+    npm run lint
+    npm run typecheck
+    npm test
+    npm audit --audit-level=high
+    cd ..
+    ui/node_modules/.bin/prettier --check README.md compose.yaml compose.test.yaml 'docs/*.md' \
+        'deploy/**/*.yaml'
+)
+
+scripts() {
+    docker run --rm -v "$PWD:/mnt:ro" -w /mnt \
+        koalaman/shellcheck:v0.12.0@sha256:58f379f5dc85dd049c9795f66706745f7cf9c8638f5149f4a5b87c0d42de4149 \
+        scripts/*
+}
+
+# Runs functions side by side, and shows the output of each as it is done.
+together() {
+    local name failed=0
+    for name in "$@"; do
+        # A shell of its own, as `set -e` is off in what is tested with ||, and
+        # a session of its own, to be stopped with all it has started.
+        setsid bash -euo pipefail -c "$(declare -f stack "$name"); $name" >"$logs/$name" 2>&1 &
+        jobs[$name]=$!
+    done
+    for name in "$@"; do
+        wait "${jobs[$name]}" || failed=1
+        unset "jobs[$name]"
+        printf '\n== %s\n' "$name"
+        cat "$logs/$name"
+    done
+    return "$failed"
+}
+
+start() {
+    stack down --volumes --remove-orphans
+    stack up -d --wait --build
+}
+
+server_tests() {
+    LEDGER_TEST_DATABASE_URL=postgres://ledger:ledger@127.0.0.1:5504/postgres cargo test --locked
+}
+
+end_to_end() { stack run --rm e2e; }
+
+declare -A jobs=()
+logs=$(mktemp -d)
+finish() {
+    local job
+    for job in "${jobs[@]}"; do
+        kill -- "-$job" 2>/dev/null || true
+        wait "$job" || true
+    done
+    if [[ ${KEEP:-} != 1 ]]; then stack down --volumes --remove-orphans; fi
+    rm -rf "$logs"
+}
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+together server ui scripts start
+together server_tests end_to_end
+printf '\nAll good.\n'
