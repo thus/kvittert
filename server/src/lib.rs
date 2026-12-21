@@ -160,7 +160,18 @@ async fn require_own_request(request: Request, next: Next) -> Response {
 
 /// Bounds how long a request takes to read and answer.
 async fn time_out(request: Request, next: Next) -> Response {
-    match tokio::time::timeout(Duration::from_secs(60), next.run(request)).await {
+    // A photo of a receipt takes a while from a phone with a poor connection.
+    let uploads = request.method() == Method::POST
+        && request
+            .extensions()
+            .get::<MatchedPath>()
+            .is_some_and(|route| {
+                route
+                    .as_str()
+                    .ends_with("/organizations/{organization}/receipts")
+            });
+    let most = Duration::from_secs(if uploads { 15 * 60 } else { 60 });
+    match tokio::time::timeout(most, next.run(request)).await {
         Ok(response) => response,
         Err(_) => Error::TimedOut.into_response(),
     }

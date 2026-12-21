@@ -193,21 +193,23 @@ struct Recorded {
 async fn record(
     State(state): State<AppState>,
     by: Treasurer,
-    Json(new): Json<NewEntry>,
+    Json(mut new): Json<NewEntry>,
 ) -> Result<(StatusCode, Json<Recorded>)> {
-    let description = line("description", &new.description, 200)?;
-    let party = optional_line("party", new.party.as_deref(), 100)?;
-    let total = check_lines(&new.lines)?;
-    let no_receipt = if new.receipts.is_empty() && new.kind == Direction::Expense {
+    // As they are recorded.
+    new.description = line("description", &new.description, 200)?;
+    new.party = optional_line("party", new.party.as_deref(), 100)?;
+    new.no_receipt = if new.receipts.is_empty() && new.kind == Direction::Expense {
         let why = new.no_receipt.as_deref().unwrap_or_default();
         Some(line("noReceipt", why, 200)?)
     } else {
         None
     };
+    let total = check_lines(&new.lines)?;
 
     let mut tx = begin(&state, &by).await?;
-    if let Some(recorded) = recorded(&mut tx, &by, new.id).await? {
-        return Ok((StatusCode::OK, Json(recorded)));
+    if let Some(entry) = recorded(&mut tx, &by, new.id).await? {
+        let same = is_same(&mut tx, &entry, &new).await?;
+        return again(&entry, same);
     }
     check_day(&mut tx, by.organization, new.day).await?;
     check_known(&mut tx, by.organization, &new).await?;
@@ -229,9 +231,9 @@ async fn record(
     .bind(number)
     .bind(new.kind)
     .bind(new.day)
-    .bind(&description)
-    .bind(&party)
-    .bind(&no_receipt)
+    .bind(&new.description)
+    .bind(&new.party)
+    .bind(&new.no_receipt)
     .bind(new.corrects)
     .bind(by.id)
     .execute(&mut *tx)
@@ -265,7 +267,12 @@ async fn record(
         .await?;
     }
     receipts::attach(&mut tx, by.organization, new.id, &new.receipts).await?;
-    let detail = json!({ "entry": new.id, "number": number, "corrects": new.corrects });
+    let detail = json!({
+        "entry": new.id,
+        "number": number,
+        "corrects": new.corrects,
+        "receipts": new.receipts,
+    });
     changes::add(&mut tx, by.organization, by.id, Kind::EntryPosted, detail).await?;
     tx.commit().await?;
     let recorded = Recorded { id: new.id, number };
@@ -291,20 +298,69 @@ fn check_lines(lines: &[Line]) -> Result<i64> {
     Ok(total)
 }
 
-/// The entry of `id`, if it is recorded already.
-async fn recorded(tx: &mut PgConnection, by: &Treasurer, id: Uuid) -> Result<Option<Recorded>> {
-    let known: Option<(Uuid, i32)> =
-        sqlx::query_as("select organization_id, number from entries where id = $1")
+/// The entry of `id`, if it is recorded already: of the organization alone.
+async fn recorded(tx: &mut PgConnection, by: &Treasurer, id: Uuid) -> Result<Option<Entry>> {
+    let known: Option<Uuid> =
+        sqlx::query_scalar("select organization_id from entries where id = $1")
             .bind(id)
-            .fetch_optional(tx)
+            .fetch_optional(&mut *tx)
             .await?;
     match known {
-        Some((organization, number)) if organization == by.organization => {
-            Ok(Some(Recorded { id, number }))
+        None => Ok(None),
+        Some(organization) if organization == by.organization => {
+            let entry = sqlx::query_as(select("e.id = $2"))
+                .bind(organization)
+                .bind(id)
+                .fetch_one(tx)
+                .await?;
+            Ok(Some(entry))
         }
         Some(_) => Err(Error::NotFound),
-        None => Ok(None),
     }
+}
+
+/// An entry that is sent again is answered as the first time, if it is `same`.
+/// If it was changed meanwhile, what is recorded is not what is asked for.
+fn again(entry: &Entry, same: bool) -> Result<(StatusCode, Json<Recorded>)> {
+    if !same {
+        return Err(Error::Conflict("already_recorded"));
+    }
+    let recorded = Recorded {
+        id: entry.id,
+        number: entry.number,
+    };
+    Ok((StatusCode::OK, Json(recorded)))
+}
+
+/// Whether `entry` is what `new` asks for. Its receipts were noted as it was
+/// recorded, as more may have been added.
+async fn is_same(tx: &mut PgConnection, entry: &Entry, new: &NewEntry) -> Result<bool> {
+    let receipts: Option<Sql<Vec<Uuid>>> = sqlx::query_scalar(
+        "select detail -> 'receipts' from changes
+         where kind = 'entry_posted' and detail ->> 'entry' = $1::text and detail ? 'receipts'",
+    )
+    .bind(entry.id)
+    .fetch_optional(tx)
+    .await?;
+    let kind = match new.kind {
+        Direction::Income => "income",
+        Direction::Expense => "expense",
+    };
+    let lines = entry.lines.iter().zip(&new.lines).all(|(old, new)| {
+        old.category == new.category
+            && old.event == new.event
+            && old.amount.abs() == new.amount.abs()
+    });
+    Ok(entry.kind == kind
+        && entry.day == new.day
+        && entry.description == new.description
+        && entry.party == new.party
+        && entry.no_receipt == new.no_receipt
+        && entry.account == new.account
+        && entry.corrects.as_ref().map(|corrected| corrected.id) == new.corrects
+        && entry.lines.len() == new.lines.len()
+        && lines
+        && receipts.is_some_and(|receipts| receipts.0 == new.receipts))
 }
 
 async fn check_day(tx: &mut PgConnection, organization: Uuid, day: Date) -> Result<()> {
@@ -445,8 +501,10 @@ async fn reverse(
 ) -> Result<(StatusCode, Json<Recorded>)> {
     let reason = line("reason", &new.reason, 200)?;
     let mut tx = begin(&state, &by).await?;
-    if let Some(recorded) = recorded(&mut tx, &by, new.id).await? {
-        return Ok((StatusCode::OK, Json(recorded)));
+    if let Some(old) = recorded(&mut tx, &by, new.id).await? {
+        let same = old.reverses.as_ref().is_some_and(|of| of.id == entry)
+            && old.reason.as_deref() == Some(&reason);
+        return again(&old, same);
     }
     let reversal = Reversal {
         id: new.id,

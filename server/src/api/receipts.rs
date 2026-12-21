@@ -183,7 +183,8 @@ async fn show(
         .into_response())
 }
 
-/// Adds receipts to what is recorded already, as they turn up.
+/// Adds receipts to what is recorded already, as they turn up. Those it has
+/// are left as they are, as they may be sent again.
 pub(super) async fn add(
     state: &AppState,
     by: &Treasurer,
@@ -203,7 +204,20 @@ pub(super) async fn add(
     if !known {
         return Err(Error::NotFound);
     }
-    attach(&mut tx, by.organization, entry, receipts).await?;
+    let had: Vec<Uuid> =
+        sqlx::query_scalar("select receipt_id from entry_receipts where entry_id = $1")
+            .bind(entry)
+            .fetch_all(&mut *tx)
+            .await?;
+    let receipts: Vec<Uuid> = receipts
+        .iter()
+        .copied()
+        .filter(|receipt| !had.contains(receipt))
+        .collect();
+    if receipts.is_empty() {
+        return Ok(());
+    }
+    attach(&mut tx, by.organization, entry, &receipts).await?;
     let detail = serde_json::json!({ "entry": entry, "receipts": receipts });
     changes::add(&mut tx, by.organization, by.id, Kind::ReceiptsAdded, detail).await?;
     tx.commit().await?;

@@ -297,6 +297,121 @@ async fn a_mistake_is_reversed_and_recorded_anew() {
 }
 
 #[tokio::test]
+async fn what_was_changed_before_it_was_sent_again_is_not_taken_for_the_same() {
+    with_app(async |app| {
+        let books = Books::new(app).await;
+        let receipt = books.receipt().await;
+        let entry = with(books.expense(200), "receipts", json!([receipt]));
+        let id = books.record(entry.clone()).await;
+        for (key, value) in [
+            (
+                "lines",
+                json!([{"category": books.food, "event": books.fair, "amount": 300}]),
+            ),
+            (
+                "lines",
+                json!([{"category": books.food, "event": null, "amount": 200}]),
+            ),
+            ("day", json!("2026-10-08")),
+            ("description", json!("Brød")),
+            ("party", Value::Null),
+            ("kind", json!("income")),
+            ("account", json!(Uuid::new_v4())),
+            ("receipts", json!([])),
+        ] {
+            books
+                .post("entries", with(entry.clone(), key, value))
+                .await
+                .refused(409, "already_recorded");
+        }
+        // The same is the same, also as a receipt was added meanwhile.
+        let more = json!({"receipts": [books.receipt().await]});
+        books
+            .post(&format!("entries/{id}/receipts"), more)
+            .await
+            .ok();
+        let spaced = with(entry, "description", json!(" Pølser "));
+        assert_eq!(books.post("entries", spaced).await.status, 200);
+
+        // Nor is a correction, whose wrong one is reversed by then.
+        let wrong = books.record(books.expense(7)).await;
+        let right = with(books.expense(7), "corrects", json!(wrong));
+        let first = books.post("entries", right.clone()).await.ok().json();
+        assert_eq!(
+            books.post("entries", right.clone()).await.ok().json(),
+            first
+        );
+        for (key, value) in [("noReceipt", json!("Mistet")), ("corrects", Value::Null)] {
+            books
+                .post("entries", with(right.clone(), key, value))
+                .await
+                .refused(409, "already_recorded");
+        }
+
+        let route = format!("entries/{id}/reversal");
+        let undo = json!({"id": Uuid::new_v4(), "reason": "Feil"});
+        let first = books.post(&route, undo.clone()).await.ok().json();
+        assert_eq!(books.post(&route, undo.clone()).await.ok().json(), first);
+        books
+            .post(&route, with(undo.clone(), "reason", json!("Annet")))
+            .await
+            .refused(409, "already_recorded");
+        let other = books.record(books.expense(5)).await;
+        books
+            .post(&format!("entries/{other}/reversal"), undo)
+            .await
+            .refused(409, "already_recorded");
+        assert_eq!(books.balance().await, 100_000 - 7 - 5);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn receipts_that_come_later_are_added_once() {
+    with_app(async |app| {
+        let books = Books::new(app).await;
+        let entry = books.record(books.expense(100)).await;
+        let route = format!("entries/{entry}/receipts");
+        let two = [books.receipt().await, books.receipt().await];
+        books.post(&route, json!({"receipts": [two[0]]})).await.ok();
+        // As the answer never came, and one more was chosen.
+        for _ in 0..2 {
+            books.post(&route, json!({"receipts": two})).await.ok();
+        }
+        let shown = books.get(&format!("entries/{entry}")).await;
+        let ids: Vec<_> = shown["receipts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|receipt| receipt["id"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(ids, two);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_year_goes_from_august_to_july() {
+    with_app(async |app| {
+        let books = Books::new(app).await;
+        let early = json!({"prefix": "FAU", "begins": "2024-08-01"});
+        let path = format!("{}/settings", books.path);
+        app.put(&books.kari, &path, early).await.ok();
+        for day in ["2025-07-31", "2025-08-01"] {
+            books
+                .record(with(books.expense(1), "day", json!(day)))
+                .await;
+        }
+        for (year, day) in [(2024, "2025-07-31"), (2025, "2025-08-01")] {
+            let entries = books.get(&format!("entries?year={year}")).await;
+            assert_eq!(entries.as_array().unwrap().len(), 1);
+            assert_eq!(entries[0]["day"], day);
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn an_entry_that_makes_no_sense_is_refused() {
     with_app(async |app| {
         let books = Books::new(app).await;
@@ -305,13 +420,39 @@ async fn an_entry_that_makes_no_sense_is_refused() {
         app.put(&books.ada, &format!("{other}/members/{ada_id}"), roles([true, true]))
             .await
             .ok();
-        let theirs = json!({"kind": "bank", "name": "Deres", "opening": 0});
-        let theirs = app
-            .post(&books.ada, &format!("{other}/accounts"), theirs)
+        let their = async |what: &str, new: Value| {
+            let made = app.post(&books.ada, &format!("{other}/{what}"), new).await;
+            made.ok().json()["id"].as_str().unwrap().to_owned()
+        };
+        let account = their(
+            "accounts",
+            json!({"kind": "bank", "name": "Deres", "opening": 0}),
+        )
+        .await;
+        let category = their("categories", json!({"kind": "expense", "name": "Deres"})).await;
+        let event = their("events", json!({"name": "Deres", "day": "2026-10-10"})).await;
+        let upload = Request::post(format!("{other}/receipts?name=a.pdf"))
+            .header(header::COOKIE, &books.ada.0)
+            .header(REQUEST_HEADER, "1")
+            .body(Body::from(PDF))
+            .unwrap();
+        let receipt = app.send(upload).await.ok().json()["id"].clone();
+        let theirs = json!({
+            "id": Uuid::new_v4(),
+            "kind": "expense",
+            "day": "2026-10-09",
+            "description": "Deres",
+            "noReceipt": "Borte",
+            "account": account,
+            "lines": [{"category": category, "event": event, "amount": 1}],
+            "receipts": [],
+        });
+        let their_entry = their("entries", theirs.clone()).await;
+        books
+            .post("entries", with(books.expense(1), "corrects", json!(their_entry)))
             .await
-            .ok()
-            .json()["id"]
-            .clone();
+            .refused(404, "not_found");
+        books.post("entries", theirs).await.refused(404, "not_found");
         let of = |category: &str, amount: i64| json!([{"category": category, "event": null, "amount": amount}]);
         let good = || books.expense(100);
         for (entry, code) in [
@@ -319,7 +460,17 @@ async fn an_entry_that_makes_no_sense_is_refused() {
             (with(good(), "noReceipt", Value::Null), "required"),
             (with(good(), "day", json!("2026-07-31")), "before_start"),
             (with(good(), "day", json!("2099-01-01")), "in_future"),
-            (with(good(), "account", theirs), "unknown"),
+            (with(good(), "account", json!(account)), "unknown"),
+            (with(good(), "lines", of(&category, 1)), "unknown"),
+            (
+                with(
+                    good(),
+                    "lines",
+                    json!([{"category": books.food, "event": event, "amount": 1}]),
+                ),
+                "unknown",
+            ),
+            (with(good(), "receipts", json!([receipt])), "receipt_gone"),
             (with(good(), "account", json!(books.food)), "unknown"),
             // Of the other way.
             (with(good(), "lines", of(&books.sales, 100)), "unknown"),
@@ -488,10 +639,21 @@ async fn what_entries_are_recorded_with_can_change() {
             .await
             .refused(409, "name_taken");
         books.post("categories", same("income")).await.ok();
+        // One of the same name is another only on another day.
+        let again = |day: &str| json!({"name": "høstfest", "day": day});
+        books
+            .post("events", again("2026-10-10"))
+            .await
+            .refused(409, "name_taken");
+        books.post("events", again("2027-10-10")).await.ok();
         let category = json!({"name": "Mat og drikke", "closed": false});
         put(format!("categories/{}", books.food), category)
             .await
             .ok();
+        let taken = again("2027-10-10");
+        put(format!("events/{}", books.fair), taken)
+            .await
+            .refused(409, "name_taken");
         let event = json!({"name": "Vinterfest", "day": "2027-01-10"});
         put(format!("events/{}", books.fair), event.clone())
             .await

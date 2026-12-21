@@ -1,6 +1,6 @@
 //! What entries are recorded with: accounts, categories and events, and what
-//! the accounts begin with. None is deleted, but closed, so that what refers
-//! to it stays whole.
+//! the accounts begin with. None is deleted, so that what refers to it stays
+//! whole; accounts and categories are closed instead.
 
 use axum::{
     Router,
@@ -10,7 +10,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use sqlx::{Postgres, Transaction};
+use sqlx::{PgConnection, Postgres, Transaction};
 use time::Date;
 use uuid::Uuid;
 
@@ -400,6 +400,32 @@ impl NewEvent {
     }
 }
 
+/// Refuses `new` if there is another as it: most likely it is the same, which
+/// was made though the answer never came. `id` is of the one that changes.
+async fn check_other_event(
+    tx: &mut PgConnection,
+    organization: Uuid,
+    new: &NewEvent,
+    id: Option<Uuid>,
+) -> Result<()> {
+    let same: bool = sqlx::query_scalar(
+        "select exists (select from events
+                        where organization_id = $1 and lower(name) = lower($2) and day = $3
+                            and id is distinct from $4)",
+    )
+    .bind(organization)
+    .bind(&new.name)
+    .bind(new.day)
+    .bind(id)
+    .fetch_one(tx)
+    .await?;
+    if same {
+        Err(Error::Conflict("name_taken"))
+    } else {
+        Ok(())
+    }
+}
+
 async fn make_event(
     State(state): State<AppState>,
     by: Treasurer,
@@ -407,6 +433,7 @@ async fn make_event(
 ) -> Result<(StatusCode, Json<Made>)> {
     let (new, detail) = new.checked()?;
     let mut tx = begin(&state, &by).await?;
+    check_other_event(&mut tx, by.organization, &new, None).await?;
     let id = sqlx::query_scalar(
         "insert into events (organization_id, name, day) values ($1, $2, $3) returning id",
     )
@@ -427,7 +454,7 @@ async fn change_event(
 ) -> Result<Json<Made>> {
     let (new, detail) = new.checked()?;
     let mut tx = begin(&state, &by).await?;
-    let id = sqlx::query_scalar(
+    let id: Option<Uuid> = sqlx::query_scalar(
         "update events set name = $3, day = $4
          where organization_id = $1 and id = $2 returning id",
     )
@@ -437,5 +464,9 @@ async fn change_event(
     .bind(new.day)
     .fetch_optional(&mut *tx)
     .await?;
+    // Taken back if it is refused. One that is not there is not found, whatever its name.
+    if id.is_some() {
+        check_other_event(&mut tx, by.organization, &new, id).await?;
+    }
     done(tx, &by, id, Kind::EventChanged, detail).await
 }
