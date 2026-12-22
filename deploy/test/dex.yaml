@@ -52,3 +52,9 @@ staticPasswords:
     name: Nico Nobody
     userID: nico
     hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+  # Who is invited, and only looks.
+  - email: vera@example.test
+    username: vera
+    name: Vera Viewer
+    userID: vera
+    hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"

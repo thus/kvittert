@@ -1,6 +1,16 @@
 import { expect, test, type Page } from '@playwright/test'
 
-import { banner, elsewhere, expectSound, fillSignIn, group, invite } from './pages.ts'
+import {
+  banner,
+  elsewhere,
+  expectSound,
+  fillSignIn,
+  goTo,
+  group,
+  invite,
+  pick,
+  PNG,
+} from './pages.ts'
 
 // Each builds on the one before. Ada is made the treasurer by set-up.spec.ts.
 test.describe.configure({ mode: 'serial' })
@@ -10,22 +20,12 @@ const run = Date.now().toString(36)
 const bank = `Brukskonto ${run}`
 const fair = `Høstfest ${run}`
 const sausages = `Pølser og pynt ${run}`
-const PNG = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
-  'base64',
-)
-
-const goTo = async (page: Page, name: string) => {
-  await page.goto('/')
-  await banner(page).getByRole('link', { name }).click()
-  await expect(page.getByRole('heading', { level: 1, name })).toBeVisible()
-}
 const balance = (page: Page) => page.getByRole('main').locator('dl > div').filter({ hasText: bank })
 /** The ID of the entry shown. */
 const shownId = async (page: Page) =>
   /FAU-\d+/.exec((await page.title()).replace(/\s/g, ' '))?.[0] ?? ''
 
-test('sets up accounts, categories and an event', async ({ page }) => {
+test('sets up accounts, categories and an activity', async ({ page }) => {
   await goTo(page, 'Oppsett')
   await page.getByRole('button', { name: 'Ny konto' }).click()
   const dialog = page.getByRole('dialog', { name: 'Ny konto' })
@@ -47,13 +47,28 @@ test('sets up accounts, categories and an event', async ({ page }) => {
       .first(),
   ).toBeVisible()
 
-  const common = page.getByRole('button', { name: 'Legg til vanlige kategorier' })
-  if (await common.isVisible()) await common.click()
-  await expect(page.getByRole('button', { name: 'Endre Mat og drikke' })).toBeVisible()
+  // A number that another has is refused, and one of another kind.
+  await page.getByRole('button', { name: 'Ny utgiftskategori' }).click()
+  const category = page.getByRole('dialog', { name: 'Ny utgiftskategori' })
+  await category.getByLabel('Navn').fill(`Buss ${run}`)
+  const number = category.getByLabel('Nummer')
+  const free = await number.inputValue()
+  for (const [wrong, why] of [
+    ['4010', /har det nummeret/],
+    ['1920', /passer ikke/],
+  ] as const) {
+    await number.fill(wrong)
+    await category.getByRole('button', { name: 'Lagre' }).click()
+    await expect(number).toHaveAccessibleDescription(why)
+    await expect(number).toBeFocused()
+  }
   await expectSound(page)
+  await number.fill(free)
+  await category.getByRole('button', { name: 'Lagre' }).click()
+  await expect(page.getByText(`${free} Buss ${run}`)).toBeVisible()
 
-  await goTo(page, 'Arrangementer')
-  await page.getByRole('button', { name: 'Nytt arrangement' }).click()
+  await goTo(page, 'Aktiviteter')
+  await page.getByRole('button', { name: 'Ny aktivitet' }).click()
   await page.getByRole('dialog').getByLabel('Navn').fill(fair)
   await page.getByRole('dialog').getByLabel('Dato').fill('2026-10-16')
   await page.getByRole('dialog').getByRole('button', { name: 'Lagre' }).click()
@@ -64,6 +79,8 @@ test('sets up accounts, categories and an event', async ({ page }) => {
 test('records an expense with its receipt, split in two', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('link', { name: 'Nytt bilag' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Nytt utlegg' })).toBeVisible()
+  await page.getByRole('button', { name: 'Utgift', exact: true }).click()
   await expect(page.getByRole('heading', { level: 1, name: 'Nytt bilag' })).toBeVisible()
   await expectSound(page)
   await page.getByRole('button', { name: 'Før bilaget' }).click()
@@ -84,17 +101,17 @@ test('records an expense with its receipt, split in two', async ({ page }) => {
   await page.getByLabel('Dato').fill('2026-07-31')
   await expect(page.getByLabel('Dato')).toHaveAccessibleDescription(/fra 1\. aug\. 2026/)
   await page.getByLabel('Dato').fill('2026-10-14')
-  await page.getByLabel('Fra konto').selectOption(bank)
+  await pick(page.getByLabel('Fra konto'), bank)
   await page.getByLabel('Hva var det?').fill(sausages)
   await page.getByLabel('Betalt til').fill('Liv Leaving')
   await page.getByLabel('Beløp').fill('200')
-  await page.getByLabel('Kategori').selectOption('Mat og drikke')
-  await page.getByLabel('Arrangement').selectOption(fair)
+  await pick(page.getByLabel('Kategori'), 'Mat og drikke')
+  await pick(page.getByLabel('Aktivitet'), fair)
   await page.getByRole('button', { name: 'Del på flere' }).click()
   const second = page.getByRole('group', { name: 'Del 2' })
   await expect(second.getByLabel('Beløp')).toBeFocused()
   await second.getByLabel('Beløp').fill('50,50')
-  await second.getByLabel('Kategori').selectOption('Utstyr')
+  await pick(second.getByLabel('Kategori'), 'Utstyr')
   await expect(page.getByText('Sum 250,50 kr')).toBeVisible()
   await expectSound(page)
 
@@ -150,16 +167,16 @@ test('corrects it, and reverses what corrected it', async ({ page }) => {
   await expect(balance(page)).toContainText(/1\s000,50 kr/)
 })
 
-test('records what an event brings in, and finds it again', async ({ page }) => {
+test('records what an activity brings in, and finds it again', async ({ page }) => {
   await goTo(page, 'Bilag')
   await page.getByRole('link', { name: 'Nytt bilag' }).click()
-  await page.getByRole('button', { name: 'Penger inn' }).click()
+  await page.getByRole('button', { name: 'Inntekt' }).click()
   await page.getByLabel('Dato').fill('2026-10-16')
-  await page.getByLabel('Til konto').selectOption(bank)
+  await pick(page.getByLabel('Til konto'), bank)
   await page.getByLabel('Hva var det?').fill(`Kiosk ${run}`)
   await page.getByLabel('Beløp').fill('1.200')
-  await page.getByLabel('Kategori').selectOption('Kiosk')
-  await page.getByLabel('Arrangement').selectOption(fair)
+  await pick(page.getByLabel('Kategori'), 'Kiosk')
+  await pick(page.getByLabel('Aktivitet'), fair)
   await page.getByRole('button', { name: 'Før bilaget' }).click()
   await expect(page.getByText(/^1\s200,00 kr$/)).toBeVisible()
   // A receipt that turns up later.
@@ -180,13 +197,17 @@ test('records what an event brings in, and finds it again', async ({ page }) => 
     'telling.png',
   ])
 
-  await goTo(page, 'Arrangementer')
+  await page.goto('/activities?year=2026')
   await expect(page.getByRole('listitem').filter({ hasText: fair })).toContainText(/1\s200,00/)
   await page.getByRole('link', { name: fair }).click()
-  await expect(page).toHaveURL(/year=all/)
+  await expect(page.getByRole('heading', { level: 1, name: fair })).toBeVisible()
   // Two that were reversed, what reversed them, and this.
+  await expect(page.getByRole('table').last().getByRole('link')).toHaveCount(5)
+  await expect(page.getByRole('row', { name: /^Resultat/ })).toContainText(/1\s200,00/)
+  await expectSound(page)
+  await page.goto('/entries?year=2026')
+  await page.getByLabel('Aktivitet').selectOption({ label: `${fair} (16. okt. 2026)` })
   await expect(page.getByRole('status')).toHaveText('5 bilag')
-  await expect(page.getByLabel('Arrangement').locator('option:checked')).toHaveText(fair)
   await expectSound(page)
   await page.getByLabel('Søk').fill('1.200')
   await expect(page.getByRole('status')).toHaveText('1 bilag')
@@ -196,13 +217,13 @@ test('records what an event brings in, and finds it again', async ({ page }) => 
 })
 
 test('does not take what was changed for what was recorded', async ({ page }) => {
-  await page.goto('/entries/new')
+  await page.goto('/entries/new?kind=expense')
   const name = `Kaffe ${run}`
   await page.getByLabel('Hvorfor mangler kvitteringen?').fill('Borte')
-  await page.getByLabel('Fra konto').selectOption(bank)
+  await pick(page.getByLabel('Fra konto'), bank)
   await page.getByLabel('Hva var det?').fill(name)
   await page.getByLabel('Beløp').fill('100')
-  await page.getByLabel('Kategori').selectOption('Mat og drikke')
+  await pick(page.getByLabel('Kategori'), 'Mat og drikke')
   // It is recorded, but the answer never comes.
   await page.route('**/entries', async (route) => {
     await route.fetch()
@@ -222,12 +243,12 @@ test('does not take what was changed for what was recorded', async ({ page }) =>
 })
 
 test('records nothing that was discarded while a receipt was on its way', async ({ page }) => {
-  await page.goto('/entries/new')
+  await page.goto('/entries/new?kind=expense')
   const name = `Forkastet ${run}`
-  await page.getByLabel('Fra konto').selectOption(bank)
+  await pick(page.getByLabel('Fra konto'), bank)
   await page.getByLabel('Hva var det?').fill(name)
   await page.getByLabel('Beløp').fill('100')
-  await page.getByLabel('Kategori').selectOption('Mat og drikke')
+  await pick(page.getByLabel('Kategori'), 'Mat og drikke')
   let release = () => {}
   const held = new Promise<void>((resolve) => (release = resolve))
   await page.route('**/receipts?name=*', async (route) => {
@@ -275,7 +296,7 @@ test('keeps a receipt that comes while others are added', async ({ page }) => {
 })
 
 test('takes no picture for text that is pasted', async ({ page }) => {
-  await page.goto('/entries/new')
+  await page.goto('/entries/new?kind=expense')
   await expect(page.getByRole('heading', { level: 1, name: 'Nytt bilag' })).toBeVisible()
   const paste = (text: boolean) =>
     page.evaluate((text) => {

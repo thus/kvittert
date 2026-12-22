@@ -1,5 +1,5 @@
 import { AxeBuilder } from '@axe-core/playwright'
-import { expect, type Browser, type Page } from '@playwright/test'
+import { expect, type Browser, type Locator, type Page } from '@playwright/test'
 
 /** Signs in at Dex as one of deploy/test/dex.yaml, from its form on. */
 export async function fillSignIn(page: Page, user: string) {
@@ -44,3 +44,22 @@ export async function invite(page: Page, name: string, roles: string[]): Promise
   await dialog.getByRole('button', { name: 'Lukk' }).click()
   return link
 }
+
+/** The page called `name`, by the menu. */
+export async function goTo(page: Page, name: string) {
+  await page.goto('/')
+  await banner(page).getByRole('link', { name, exact: true }).click()
+  await expect(page.getByRole('heading', { level: 1, name })).toBeVisible()
+}
+
+/** Chooses what is called `name`, whatever its number is. */
+export async function pick(field: Locator, name: string) {
+  const option = field.locator('option', { hasText: name }).first()
+  await field.selectOption(await option.getAttribute('value'))
+}
+
+/** A picture, for a receipt. */
+export const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+  'base64',
+)
