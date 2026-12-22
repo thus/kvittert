@@ -1,10 +1,13 @@
 //! The JSON API under `/api`.
 
+mod bank;
 mod books;
 mod entries;
 mod organizations;
+mod payments;
 mod people;
 mod receipts;
+mod reports;
 
 use axum::{
     Router,
@@ -52,7 +55,10 @@ pub(crate) fn routes() -> Router<AppState> {
         .merge(people::routes())
         .merge(books::routes())
         .merge(entries::routes())
+        .merge(payments::routes())
         .merge(receipts::routes())
+        .merge(bank::routes())
+        .merge(reports::routes())
         .fallback(async || Error::NotFound)
 }
 

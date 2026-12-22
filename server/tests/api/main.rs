@@ -2,7 +2,10 @@
 //! `LEDGER_TEST_DATABASE_URL` names. Each test has a database of its own,
 //! and people sign in at a fake provider.
 
+mod bank;
 mod books;
+mod migrations;
+mod outlays;
 
 use std::{collections::HashMap, env, time::Duration};
 

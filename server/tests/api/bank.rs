@@ -1,0 +1,229 @@
+//! Transactions from the bank, and what records them.
+
+use super::{
+    books::{Books, with},
+    *,
+};
+
+impl Books<'_> {
+    /// Uploads `lines` of day, text and amount.
+    async fn import(&self, lines: &[(&str, &str, i64)]) -> Answer {
+        let lines: Vec<Value> = lines
+            .iter()
+            .map(|(day, text, amount)| json!({"day": day, "description": text, "amount": amount}))
+            .collect();
+        let new = json!({"account": self.bank, "file": "dnb.csv", "lines": lines});
+        self.post("bank", new).await
+    }
+
+    /// The id and entry of each line, in the order they are told.
+    async fn lines(&self) -> Vec<(String, Value)> {
+        let bank = self.get("bank").await;
+        let lines = bank["lines"].as_array().unwrap().iter();
+        lines
+            .map(|line| {
+                (
+                    line["id"].as_str().unwrap().to_owned(),
+                    line["entry"]["id"].clone(),
+                )
+            })
+            .collect()
+    }
+
+    async fn change_line(&self, id: &str, entry: &Value, skipped: bool) -> Answer {
+        let path = format!("{}/bank/{id}", self.path);
+        let new = json!({"entry": entry, "skipped": skipped});
+        self.app.put(&self.kari, &path, new).await
+    }
+}
+
+#[tokio::test]
+async fn files_that_overlap_add_each_transaction_once() {
+    with_app(async |app| {
+        let books = Books::new(app).await;
+        let bus = ("2026-10-02", "Buss", -40);
+        let sale = ("2026-10-01", "Vipps", 900);
+        let added = |answer: Answer| {
+            let told = answer.ok().json();
+            ["added", "known", "early", "later"].map(|key| told[key].as_i64().unwrap())
+        };
+        // Two that are alike are two.
+        let first = books
+            .import(&[
+                bus,
+                bus,
+                sale,
+                ("2026-07-31", "Før", 5),
+                ("2090-10-01", "Senere", 5),
+            ])
+            .await;
+        assert_eq!(added(first), [3, 0, 1, 1]);
+        assert_eq!(added(books.import(&[bus, bus, sale]).await), [0, 3, 0, 0]);
+        // Also as a third turns up, and however they are spaced.
+        let more = [
+            bus,
+            ("2026-10-02", " Buss ", -40),
+            bus,
+            ("2026-10-03", "Buss", -40),
+        ];
+        assert_eq!(added(books.import(&more).await), [2, 2, 0, 0]);
+        assert_eq!(books.get("books").await["unrecorded"], 5);
+        for (wrong, code) in [
+            (("2026-10-01", "Null", 0), "not_an_amount"),
+            (("2026-10-01", " ", 5), "required"),
+        ] {
+            books.import(&[bus, wrong]).await.refused(422, code);
+        }
+
+        // They were taken from the first day on, which stays.
+        let told = books.get("books").await;
+        assert_eq!(
+            (&told["used"], &told["settled"]),
+            (&json!(false), &json!(true))
+        );
+        let settings = json!({"prefix": "FAU", "begins": "2026-09-01"});
+        let path = format!("{}/settings", books.path);
+        app.put(&books.kari, &path, settings)
+            .await
+            .refused(409, "in_use");
+
+        // A file is taken back with its lines, unless one is recorded.
+        let imports = books.get("bank").await["imports"].clone();
+        assert_eq!(
+            (&imports[0]["lines"], &imports[1]["lines"]),
+            (&json!(2), &json!(3))
+        );
+        let undo = async |import: &Value| {
+            let id = import["id"].as_str().unwrap();
+            let path = format!("{}/bank/imports/{id}", books.path);
+            app.call(&books.kari, Method::DELETE, &path, Value::Null)
+                .await
+        };
+        undo(&imports[0]).await.ok();
+        assert_eq!(books.lines().await.len(), 3);
+        let entry = json!(books.record(books.expense(40)).await);
+        let line = books.lines().await[0].0.clone();
+        books.change_line(&line, &entry, false).await.ok();
+        undo(&imports[1]).await.refused(409, "lines_recorded");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_transaction_is_recorded_by_what_is_as_much() {
+    with_app(async |app| {
+        let books = Books::new(app).await;
+        books
+            .import(&[
+                ("2026-10-20", "FAU-1", -200),
+                ("2026-10-09", "Kiwi", -75),
+                ("2026-10-08", "Renter", 3),
+            ])
+            .await
+            .ok();
+        let [paid, bought, interest] = &books.lines().await[..] else {
+            panic!("three lines")
+        };
+        let outlay = with(books.expense(200), "kind", json!("outlay"));
+        let outlay = books.record(outlay).await;
+        let payment = json!({
+            "id": Uuid::new_v4(),
+            "day": "2026-10-20",
+            "account": books.bank,
+            "outlays": [outlay],
+            "bankLine": paid.0,
+        });
+        let payment = books.post("payments", payment).await.ok().json()["id"].clone();
+        // What is of another amount is refused, with all that was to be recorded.
+        let wrong = with(books.expense(76), "bankLine", json!(bought.0));
+        books
+            .post("entries", wrong)
+            .await
+            .refused(422, "not_as_bank");
+        let right = with(books.expense(75), "bankLine", json!(bought.0));
+        let right = books.record(right).await;
+        assert_eq!(books.entry_lines(&right).await, 1);
+        let other = with(books.expense(75), "bankLine", json!(bought.0));
+        books
+            .post("entries", other)
+            .await
+            .refused(409, "already_linked");
+        books
+            .change_line(&interest.0, &Value::Null, true)
+            .await
+            .ok();
+        assert_eq!(books.get("books").await["unrecorded"], 0);
+        let entries = |lines: Vec<(String, Value)>| lines.into_iter().map(|line| line.1);
+        assert!(entries(books.lines().await).eq([payment.clone(), json!(right), Value::Null]));
+
+        // A correction of as much is what records it now; else nothing does.
+        let correct = |new: Value, wrong: &str| with(new, "corrects", json!(wrong));
+        let same = books.record(correct(books.expense(75), &right)).await;
+        assert_eq!(books.lines().await[1].1, json!(same));
+        books.record(correct(books.expense(80), &same)).await;
+        assert_eq!(books.lines().await[1].1, Value::Null);
+        let undo = json!({"id": Uuid::new_v4(), "reason": "Feil"});
+        let payment = payment.as_str().unwrap();
+        books
+            .post(&format!("entries/{payment}/reversal"), undo)
+            .await
+            .ok();
+        assert_eq!(books.lines().await[0].1, Value::Null);
+        assert_eq!(books.get("books").await["unrecorded"], 2);
+        // Nothing records what is undone.
+        books
+            .change_line(&paid.0, &json!(payment), false)
+            .await
+            .refused(422, "not_as_bank");
+    })
+    .await;
+}
+
+impl Books<'_> {
+    /// How many transactions an entry records.
+    async fn entry_lines(&self, entry: &str) -> usize {
+        let entry = self.get(&format!("entries/{entry}")).await;
+        entry["bankLines"].as_array().unwrap().len()
+    }
+}
+
+#[tokio::test]
+async fn nothing_is_of_another_organization() {
+    with_app(async |app| {
+        let books = Books::new(app).await;
+        books.import(&[("2026-10-09", "Kiwi", -75)]).await.ok();
+        let line = books.lines().await[0].0.clone();
+        let other: String = sqlx::query_scalar(
+            "insert into organizations (name) values ('En annen') returning id::text",
+        )
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+        let unknown = json!(Uuid::new_v4());
+        books
+            .change_line(&line, &unknown, false)
+            .await
+            .refused(422, "not_as_bank");
+        books
+            .change_line(&Uuid::new_v4().to_string(), &Value::Null, true)
+            .await
+            .refused(404, "not_found");
+        let theirs: String = sqlx::query_scalar(
+            "insert into accounts (organization_id, kind, name, opening, number)
+             values ($1::uuid, 'bank', 'Deres', 0, 1920) returning id::text",
+        )
+        .bind(&other)
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+        let line = json!({"day": "2026-10-09", "description": "Kiwi", "amount": -75});
+        books
+            .post(
+                "bank",
+                json!({"account": theirs, "file": "a.csv", "lines": [line]}),
+            )
+            .await
+            .refused(422, "unknown");
+    })
+    .await;
+}

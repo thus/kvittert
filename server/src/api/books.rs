@@ -1,6 +1,6 @@
-//! What entries are recorded with: accounts, categories and events, and what
-//! the accounts begin with. None is deleted, so that what refers to it stays
-//! whole; accounts and categories are closed instead.
+//! What entries are recorded with: accounts, categories and activities, and
+//! what the accounts begin with. None is deleted, so that what refers to it
+//! stays whole, but closed.
 
 use axum::{
     Router,
@@ -39,10 +39,13 @@ pub(super) fn routes() -> Router<AppState> {
             "/organizations/{organization}/categories/{id}",
             put(change_category),
         )
-        .route("/organizations/{organization}/events", post(make_event))
         .route(
-            "/organizations/{organization}/events/{id}",
-            put(change_event),
+            "/organizations/{organization}/activities",
+            post(make_activity),
+        )
+        .route(
+            "/organizations/{organization}/activities/{id}",
+            put(change_activity),
         )
 }
 
@@ -57,7 +60,7 @@ pub(super) async fn begin(
     super::begin(state, by.organization, by.id, Right::Treasurer).await
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, sqlx::Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, sqlx::Type)]
 #[serde(rename_all = "lowercase")]
 #[sqlx(type_name = "text", rename_all = "lowercase")]
 enum AccountKind {
@@ -65,6 +68,8 @@ enum AccountKind {
     Savings,
     Vipps,
     Cash,
+    /// What is owed to those who have paid for something, of which there is one.
+    Owed,
 }
 
 /// Which way money goes.
@@ -82,7 +87,7 @@ struct Books {
     settings: Settings,
     accounts: Vec<Account>,
     categories: Vec<Category>,
-    events: Vec<Event>,
+    activities: Vec<Activity>,
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -92,12 +97,19 @@ struct Settings {
     begins: Date,
     /// Whether anything is recorded, so that neither can change.
     used: bool,
+    /// Whether neither `prefix` nor `begins` can change.
+    settled: bool,
     today: Date,
+    /// How many outlays are to be paid.
+    unpaid: i64,
+    /// How many transactions of the bank are neither recorded nor set aside.
+    unrecorded: i64,
 }
 
 #[derive(Serialize, sqlx::FromRow)]
 struct Account {
     id: Uuid,
+    number: i16,
     kind: AccountKind,
     name: String,
     opening: i64,
@@ -108,59 +120,60 @@ struct Account {
 #[derive(Serialize, sqlx::FromRow)]
 struct Category {
     id: Uuid,
+    number: i16,
     kind: Direction,
     name: String,
     closed: bool,
 }
 
 #[derive(Serialize, sqlx::FromRow)]
-struct Event {
+struct Activity {
     id: Uuid,
     name: String,
-    day: Date,
-    income: i64,
-    expenses: i64,
+    /// If it is of one.
+    day: Option<Date>,
+    closed: bool,
 }
 
 /// All of it but the entries, for everyone who has access.
 async fn books(State(state): State<AppState>, by: Member) -> Result<Json<Books>> {
     let settings = sqlx::query_as(
         "select prefix, begins, last_number > 0 as used,
-                (now() at time zone 'Europe/Oslo')::date as today
+                last_number > 0 or exists (select from bank_lines
+                                           where organization_id = $1) as settled,
+                (now() at time zone 'Europe/Oslo')::date as today,
+                (select count(*) from entries e
+                 where e.organization_id = $1 and e.kind = 'outlay'
+                     and not exists (select from entries x where x.reverses = e.id)
+                     and not exists (select from settlements s where s.outlay_id = e.id)) as unpaid,
+                (select count(*) from bank_lines
+                 where organization_id = $1 and entry_id is null and not skipped) as unrecorded
          from organizations where id = $1",
     )
     .bind(by.organization)
     .fetch_one(&state.db)
     .await?;
     let accounts = sqlx::query_as(
-        r#"select a.id, a.kind, a.name, a.opening, a.closed,
+        "select a.id, a.number, a.kind, a.name, a.opening, a.closed,
                   (a.opening + coalesce(sum(p.amount), 0))::bigint as balance
            from accounts a left join postings p on p.account_id = a.id
            where a.organization_id = $1
            group by a.id
-           order by array_position(array['bank', 'savings', 'vipps', 'cash'], a.kind),
-                    a.name collate "nb-x-icu", a.id"#,
+           order by a.number",
     )
     .bind(by.organization)
     .fetch_all(&state.db)
     .await?;
     let categories = sqlx::query_as(
-        r#"select id, kind, name, closed from categories where organization_id = $1
-           order by name collate "nb-x-icu", id"#,
+        "select id, number, kind, name, closed from categories where organization_id = $1
+         order by number",
     )
     .bind(by.organization)
     .fetch_all(&state.db)
     .await?;
-    let events = sqlx::query_as(
-        r#"select e.id, e.name, e.day,
-                  coalesce(-sum(p.amount) filter (where c.kind = 'income'), 0)::bigint as income,
-                  coalesce(sum(p.amount) filter (where c.kind = 'expense'), 0)::bigint as expenses
-           from events e
-                left join postings p on p.event_id = e.id
-                left join categories c on c.id = p.category_id
-           where e.organization_id = $1
-           group by e.id
-           order by e.day desc, e.name collate "nb-x-icu", e.id"#,
+    let activities = sqlx::query_as(
+        r#"select id, name, day, closed from activities where organization_id = $1
+           order by day desc nulls first, name collate "nb-x-icu", id"#,
     )
     .bind(by.organization)
     .fetch_all(&state.db)
@@ -169,7 +182,7 @@ async fn books(State(state): State<AppState>, by: Member) -> Result<Json<Books>>
         settings,
         accounts,
         categories,
-        events,
+        activities,
     }))
 }
 
@@ -179,7 +192,8 @@ struct NewSettings {
     begins: Date,
 }
 
-/// Neither can change once something is recorded: its ID is in the bank.
+/// Neither can change once something is recorded, whose ID is in the bank, or
+/// there are transactions, which were taken from the first day on.
 async fn set(
     State(state): State<AppState>,
     by: Treasurer,
@@ -194,7 +208,9 @@ async fn set(
     }
     let mut tx = begin(&state, &by).await?;
     let set = sqlx::query(
-        "update organizations set prefix = $2, begins = $3 where id = $1 and last_number = 0",
+        "update organizations set prefix = $2, begins = $3
+         where id = $1 and last_number = 0
+             and not exists (select from bank_lines where organization_id = $1)",
     )
     .bind(by.organization)
     .bind(&prefix)
@@ -227,15 +243,52 @@ struct Item {
     id: Uuid,
 }
 
-/// Names are of one thing each.
+/// Names and numbers are of one thing each.
 fn taken(error: sqlx::Error) -> Error {
-    if error
-        .as_database_error()
-        .is_some_and(sqlx::error::DatabaseError::is_unique_violation)
-    {
-        Error::Conflict("name_taken")
+    match error.as_database_error() {
+        Some(known) if known.is_unique_violation() => Error::Conflict(match known.constraint() {
+            Some("accounts_number" | "categories_number") => "number_taken",
+            _ => "name_taken",
+        }),
+        _ => error.into(),
+    }
+}
+
+/// Whether `account` is one of the organization where money can be.
+pub(super) async fn check_account(
+    tx: &mut PgConnection,
+    organization: Uuid,
+    account: Uuid,
+) -> Result<()> {
+    let known: bool = sqlx::query_scalar(
+        "select exists (select from accounts
+                        where organization_id = $1 and id = $2 and kind <> 'owed')",
+    )
+    .bind(organization)
+    .bind(account)
+    .fetch_one(tx)
+    .await?;
+    if known {
+        Ok(())
     } else {
-        error.into()
+        Err(Error::invalid("account", "unknown"))
+    }
+}
+
+fn check_range(number: i16, range: std::ops::RangeInclusive<i16>) -> Result<()> {
+    if range.contains(&number) {
+        Ok(())
+    } else {
+        Err(Error::invalid("number", "not_a_number"))
+    }
+}
+
+impl Direction {
+    fn numbers(self) -> std::ops::RangeInclusive<i16> {
+        match self {
+            Self::Income => 3000..=3999,
+            Self::Expense => 4000..=8999,
+        }
     }
 }
 
@@ -256,6 +309,7 @@ async fn done(
 
 #[derive(Deserialize)]
 struct NewAccount {
+    number: i16,
     kind: AccountKind,
     name: String,
     opening: i64,
@@ -269,7 +323,15 @@ impl NewAccount {
         if !(0..=MOST).contains(&self.opening) {
             return Err(Error::invalid("opening", "not_an_amount"));
         }
+        if self.kind == AccountKind::Owed {
+            check_range(self.number, 2000..=2999)?;
+            // It begins with nothing, and is always in use.
+            (self.opening, self.closed) = (0, false);
+        } else {
+            check_range(self.number, 1000..=1999)?;
+        }
         let detail = json!({
+            "number": self.number,
             "kind": self.kind,
             "name": self.name,
             "opening": self.opening,
@@ -285,16 +347,20 @@ async fn make_account(
     Json(new): Json<NewAccount>,
 ) -> Result<(StatusCode, Json<Made>)> {
     let (new, detail) = new.checked()?;
+    if new.kind == AccountKind::Owed {
+        return Err(Error::invalid("kind", "not_a_kind"));
+    }
     let mut tx = begin(&state, &by).await?;
     let id = sqlx::query_scalar(
-        "insert into accounts (organization_id, kind, name, opening, closed)
-         values ($1, $2, $3, $4, $5) returning id",
+        "insert into accounts (organization_id, kind, name, opening, closed, number)
+         values ($1, $2, $3, $4, $5, $6) returning id",
     )
     .bind(by.organization)
     .bind(new.kind)
     .bind(&new.name)
     .bind(new.opening)
     .bind(new.closed)
+    .bind(new.number)
     .fetch_optional(&mut *tx)
     .await
     .map_err(taken)?;
@@ -310,9 +376,11 @@ async fn change_account(
 ) -> Result<Json<Made>> {
     let (new, detail) = new.checked()?;
     let mut tx = begin(&state, &by).await?;
+    // What is owed is never where money is, nor the other way around.
     let id = sqlx::query_scalar(
-        "update accounts set kind = $3, name = $4, opening = $5, closed = $6
-         where organization_id = $1 and id = $2 returning id",
+        "update accounts set kind = $3, name = $4, opening = $5, closed = $6, number = $7
+         where organization_id = $1 and id = $2 and (kind = 'owed') = ($3 = 'owed')
+         returning id",
     )
     .bind(by.organization)
     .bind(id)
@@ -320,6 +388,7 @@ async fn change_account(
     .bind(&new.name)
     .bind(new.opening)
     .bind(new.closed)
+    .bind(new.number)
     .fetch_optional(&mut *tx)
     .await
     .map_err(taken)?;
@@ -328,6 +397,7 @@ async fn change_account(
 
 #[derive(Deserialize)]
 struct NewCategory {
+    number: i16,
     kind: Direction,
     name: String,
 }
@@ -338,17 +408,20 @@ async fn make_category(
     Json(new): Json<NewCategory>,
 ) -> Result<(StatusCode, Json<Made>)> {
     let name = line("name", &new.name, MAX_NAME)?;
+    check_range(new.number, new.kind.numbers())?;
     let mut tx = begin(&state, &by).await?;
     let id = sqlx::query_scalar(
-        "insert into categories (organization_id, kind, name) values ($1, $2, $3) returning id",
+        "insert into categories (organization_id, kind, name, number)
+         values ($1, $2, $3, $4) returning id",
     )
     .bind(by.organization)
     .bind(new.kind)
     .bind(&name)
+    .bind(new.number)
     .fetch_optional(&mut *tx)
     .await
     .map_err(taken)?;
-    let detail = json!({ "kind": new.kind, "name": name });
+    let detail = json!({ "number": new.number, "kind": new.kind, "name": name });
     let made = done(tx, &by, id, Kind::CategoryMade, detail).await?;
     Ok((StatusCode::CREATED, made))
 }
@@ -356,6 +429,7 @@ async fn make_category(
 /// Not of the other kind, which what is recorded with it is not.
 #[derive(Deserialize)]
 struct CategoryChange {
+    number: i16,
     name: String,
     closed: bool,
 }
@@ -368,49 +442,64 @@ async fn change_category(
 ) -> Result<Json<Made>> {
     let name = line("name", &new.name, MAX_NAME)?;
     let mut tx = begin(&state, &by).await?;
+    let kind: Direction =
+        sqlx::query_scalar("select kind from categories where organization_id = $1 and id = $2")
+            .bind(by.organization)
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(Error::NotFound)?;
+    check_range(new.number, kind.numbers())?;
     let id = sqlx::query_scalar(
-        "update categories set name = $3, closed = $4
+        "update categories set name = $3, closed = $4, number = $5
          where organization_id = $1 and id = $2 returning id",
     )
     .bind(by.organization)
     .bind(id)
     .bind(&name)
     .bind(new.closed)
+    .bind(new.number)
     .fetch_optional(&mut *tx)
     .await
     .map_err(taken)?;
-    let detail = json!({ "name": name, "closed": new.closed });
+    let detail = json!({ "number": new.number, "name": name, "closed": new.closed });
     done(tx, &by, id, Kind::CategoryChanged, detail).await
 }
 
 #[derive(Deserialize)]
-struct NewEvent {
+struct NewActivity {
     name: String,
-    day: Date,
+    day: Option<Date>,
+    #[serde(default)]
+    closed: bool,
 }
 
-impl NewEvent {
+impl NewActivity {
     fn checked(mut self) -> Result<(Self, serde_json::Value)> {
         self.name = line("name", &self.name, MAX_NAME)?;
-        if !(2000..=2100).contains(&self.day.year()) {
+        if self
+            .day
+            .is_some_and(|day| !(2000..=2100).contains(&day.year()))
+        {
             return Err(Error::invalid("day", "not_a_day"));
         }
-        let detail = json!({ "name": self.name, "day": self.day });
+        let detail = json!({ "name": self.name, "day": self.day, "closed": self.closed });
         Ok((self, detail))
     }
 }
 
 /// Refuses `new` if there is another as it: most likely it is the same, which
 /// was made though the answer never came. `id` is of the one that changes.
-async fn check_other_event(
+async fn check_other_activity(
     tx: &mut PgConnection,
     organization: Uuid,
-    new: &NewEvent,
+    new: &NewActivity,
     id: Option<Uuid>,
 ) -> Result<()> {
     let same: bool = sqlx::query_scalar(
-        "select exists (select from events
-                        where organization_id = $1 and lower(name) = lower($2) and day = $3
+        "select exists (select from activities
+                        where organization_id = $1 and lower(name) = lower($2)
+                            and day is not distinct from $3
                             and id is distinct from $4)",
     )
     .bind(organization)
@@ -426,47 +515,50 @@ async fn check_other_event(
     }
 }
 
-async fn make_event(
+async fn make_activity(
     State(state): State<AppState>,
     by: Treasurer,
-    Json(new): Json<NewEvent>,
+    Json(new): Json<NewActivity>,
 ) -> Result<(StatusCode, Json<Made>)> {
     let (new, detail) = new.checked()?;
     let mut tx = begin(&state, &by).await?;
-    check_other_event(&mut tx, by.organization, &new, None).await?;
+    check_other_activity(&mut tx, by.organization, &new, None).await?;
     let id = sqlx::query_scalar(
-        "insert into events (organization_id, name, day) values ($1, $2, $3) returning id",
+        "insert into activities (organization_id, name, day, closed) values ($1, $2, $3, $4)
+         returning id",
     )
     .bind(by.organization)
     .bind(&new.name)
     .bind(new.day)
+    .bind(new.closed)
     .fetch_optional(&mut *tx)
     .await?;
-    let made = done(tx, &by, id, Kind::EventMade, detail).await?;
+    let made = done(tx, &by, id, Kind::ActivityMade, detail).await?;
     Ok((StatusCode::CREATED, made))
 }
 
-async fn change_event(
+async fn change_activity(
     State(state): State<AppState>,
     by: Treasurer,
     Path(Item { id }): Path<Item>,
-    Json(new): Json<NewEvent>,
+    Json(new): Json<NewActivity>,
 ) -> Result<Json<Made>> {
     let (new, detail) = new.checked()?;
     let mut tx = begin(&state, &by).await?;
     let id: Option<Uuid> = sqlx::query_scalar(
-        "update events set name = $3, day = $4
+        "update activities set name = $3, day = $4, closed = $5
          where organization_id = $1 and id = $2 returning id",
     )
     .bind(by.organization)
     .bind(id)
     .bind(&new.name)
     .bind(new.day)
+    .bind(new.closed)
     .fetch_optional(&mut *tx)
     .await?;
     // Taken back if it is refused. One that is not there is not found, whatever its name.
     if id.is_some() {
-        check_other_event(&mut tx, by.organization, &new, id).await?;
+        check_other_activity(&mut tx, by.organization, &new, id).await?;
     }
-    done(tx, &by, id, Kind::EventChanged, detail).await
+    done(tx, &by, id, Kind::ActivityChanged, detail).await
 }

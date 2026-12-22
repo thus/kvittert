@@ -1,4 +1,4 @@
-//! Accounts, categories, events, entries and receipts.
+//! Accounts, categories, activities, entries and receipts.
 
 use super::*;
 
@@ -11,6 +11,8 @@ pub(crate) fn routes(path: &str) -> Vec<(Method, String)> {
     [
         (Method::GET, "books".to_owned()),
         (Method::GET, "entries".to_owned()),
+        (Method::GET, "bank".to_owned()),
+        (Method::GET, "reports/2026".to_owned()),
         (Method::GET, format!("entries/{id}")),
         (Method::GET, format!("receipts/{id}")),
     ]
@@ -29,43 +31,60 @@ fn changes(path: &str) -> Vec<(Method, String)> {
         (Method::PUT, format!("accounts/{id}")),
         (Method::POST, "categories".to_owned()),
         (Method::PUT, format!("categories/{id}")),
-        (Method::POST, "events".to_owned()),
-        (Method::PUT, format!("events/{id}")),
+        (Method::POST, "activities".to_owned()),
+        (Method::PUT, format!("activities/{id}")),
         (Method::POST, "entries".to_owned()),
         (Method::POST, format!("entries/{id}/reversal")),
         (Method::POST, format!("entries/{id}/receipts")),
         (Method::POST, "receipts?name=a.pdf".to_owned()),
+        (Method::POST, "payments".to_owned()),
+        (Method::POST, "bank".to_owned()),
+        (Method::PUT, format!("bank/{id}")),
+        (Method::DELETE, format!("bank/imports/{id}")),
     ]
     .map(|(method, route)| (method, format!("{path}/{route}")))
     .to_vec()
 }
 
 /// An organization with a treasurer, kari, and something to record with.
-struct Books<'a> {
-    app: &'a App,
-    ada: User,
-    kari: User,
-    path: String,
-    bank: String,
-    food: String,
-    sales: String,
-    fair: String,
+pub(crate) struct Books<'a> {
+    pub(crate) app: &'a App,
+    pub(crate) ada: User,
+    pub(crate) kari: User,
+    pub(crate) path: String,
+    pub(crate) bank: String,
+    pub(crate) food: String,
+    pub(crate) sales: String,
+    pub(crate) fair: String,
 }
 
 impl<'a> Books<'a> {
-    async fn new(app: &'a App) -> Self {
+    pub(crate) async fn new(app: &'a App) -> Self {
         let (ada, path) = app.organization().await;
         let kari = app.join(&ada, &path, "kari", TREASURER).await;
         let make = async |what: &str, new: Value| {
             let made = app.post(&kari, &format!("{path}/{what}"), new).await.ok();
             made.json()["id"].as_str().unwrap().to_owned()
         };
-        let bank = json!({"kind": "bank", "name": "Brukskonto", "opening": 100_000});
+        let bank =
+            json!({"number": 1920, "kind": "bank", "name": "Brukskonto", "opening": 100_000});
         let (bank, food, sales, fair) = (
             make("accounts", bank).await,
-            make("categories", json!({"kind": "expense", "name": "Mat"})).await,
-            make("categories", json!({"kind": "income", "name": "Kiosk"})).await,
-            make("events", json!({"name": "Høstfest", "day": "2026-10-10"})).await,
+            make(
+                "categories",
+                json!({"number": 4010, "kind": "expense", "name": "Mat"}),
+            )
+            .await,
+            make(
+                "categories",
+                json!({"number": 3010, "kind": "income", "name": "Kiosk"}),
+            )
+            .await,
+            make(
+                "activities",
+                json!({"name": "Høstfest", "day": "2026-10-10"}),
+            )
+            .await,
         );
         Self {
             app,
@@ -80,7 +99,7 @@ impl<'a> Books<'a> {
     }
 
     /// Something bought for the event, with nothing to show for it.
-    fn expense(&self, amount: i64) -> Value {
+    pub(crate) fn expense(&self, amount: i64) -> Value {
         json!({
             "id": Uuid::new_v4(),
             "kind": "expense",
@@ -89,28 +108,28 @@ impl<'a> Books<'a> {
             "party": "Liv",
             "noReceipt": "Borte",
             "account": self.bank,
-            "lines": [{"category": self.food, "event": self.fair, "amount": amount}],
+            "lines": [{"category": self.food, "activity": self.fair, "amount": amount}],
             "receipts": [],
         })
     }
 
-    async fn post(&self, route: &str, body: Value) -> Answer {
+    pub(crate) async fn post(&self, route: &str, body: Value) -> Answer {
         let path = format!("{}/{route}", self.path);
         self.app.post(&self.kari, &path, body).await
     }
 
-    async fn get(&self, route: &str) -> Value {
+    pub(crate) async fn get(&self, route: &str) -> Value {
         let path = format!("{}/{route}", self.path);
         self.app.get(&self.kari, &path).await.ok().json()
     }
 
     /// Records `entry`, and returns its id.
-    async fn record(&self, entry: Value) -> String {
+    pub(crate) async fn record(&self, entry: Value) -> String {
         let made = self.post("entries", entry).await.ok().json();
         made["id"].as_str().unwrap().to_owned()
     }
 
-    async fn upload(&self, name: &str, content: &'static [u8]) -> Answer {
+    pub(crate) async fn upload(&self, name: &str, content: &'static [u8]) -> Answer {
         let request = Request::post(format!("{}/receipts?name={name}", self.path))
             .header(header::COOKIE, &self.kari.0)
             .header(REQUEST_HEADER, "1")
@@ -119,12 +138,12 @@ impl<'a> Books<'a> {
         self.app.send(request).await
     }
 
-    async fn receipt(&self) -> String {
+    pub(crate) async fn receipt(&self) -> String {
         let made = self.upload("kvittering.pdf", PDF).await.ok().json();
         made["id"].as_str().unwrap().to_owned()
     }
 
-    async fn balance(&self) -> i64 {
+    pub(crate) async fn balance(&self) -> i64 {
         self.get("books").await["accounts"][0]["balance"]
             .as_i64()
             .unwrap()
@@ -132,7 +151,7 @@ impl<'a> Books<'a> {
 }
 
 /// `entry` with `key` set to `value`.
-fn with(mut entry: Value, key: &str, value: Value) -> Value {
+pub(crate) fn with(mut entry: Value, key: &str, value: Value) -> Value {
     entry[key] = value;
     entry
 }
@@ -143,8 +162,8 @@ async fn what_comes_in_and_goes_out_is_recorded() {
         let books = Books::new(app).await;
         let receipt = books.receipt().await;
         let split = json!([
-            {"category": books.food, "event": books.fair, "amount": 12_050},
-            {"category": books.food, "event": null, "amount": 950},
+            {"category": books.food, "activity": books.fair, "amount": 12_050},
+            {"category": books.food, "activity": null, "amount": 950},
         ]);
         let expense = with(books.expense(1), "lines", split);
         let expense = with(expense, "receipts", json!([receipt]));
@@ -153,7 +172,7 @@ async fn what_comes_in_and_goes_out_is_recorded() {
         let income = with(
             income,
             "lines",
-            json!([{"category": books.sales, "event": books.fair, "amount": 50_000}]),
+            json!([{"category": books.sales, "activity": books.fair, "amount": 50_000}]),
         );
         books.record(with(income, "party", json!(" "))).await;
 
@@ -161,7 +180,7 @@ async fn what_comes_in_and_goes_out_is_recorded() {
         assert_eq!(paid["number"], 1);
         assert_eq!(paid["total"], -13_000);
         assert_eq!(paid["lines"][0]["amount"], -12_050);
-        assert_eq!(paid["lines"][1]["event"], Value::Null);
+        assert_eq!(paid["lines"][1]["activity"], Value::Null);
         assert_eq!(paid["party"], "Liv");
         assert_eq!(paid["recordedBy"], "kari");
         assert_eq!(paid["receipts"][0]["mediaType"], "application/pdf");
@@ -173,11 +192,11 @@ async fn what_comes_in_and_goes_out_is_recorded() {
         assert_eq!(entries[0]["party"], Value::Null);
         assert_eq!(books.get("entries?year=2025").await, json!([]));
         assert_eq!(books.balance().await, 137_000);
-        let event = &books.get("books").await["events"][0];
-        assert_eq!(
-            (&event["income"], &event["expenses"]),
-            (&json!(50_000), &json!(12_050))
-        );
+        let parts = books.get("reports/2026").await["activities"].clone();
+        let of_fair = parts.as_array().unwrap().iter();
+        let of_fair = of_fair.filter(|part| part["activity"] == json!(books.fair));
+        let amounts: Vec<_> = of_fair.map(|part| part["amount"].clone()).collect();
+        assert_eq!(amounts, [json!(50_000), json!(-12_050)]);
     })
     .await;
 }
@@ -290,8 +309,8 @@ async fn a_mistake_is_reversed_and_recorded_anew() {
         books.post(&route, no_reason).await.refused(422, "required");
         books.post(&route, undo()).await.ok();
         assert_eq!(books.balance().await, 100_000);
-        let event = &books.get("books").await["events"][0];
-        assert_eq!(event["expenses"], 0);
+        let report = books.get("reports/2026").await;
+        assert_eq!(report["activities"][0]["amount"], 0);
     })
     .await;
 }
@@ -306,11 +325,11 @@ async fn what_was_changed_before_it_was_sent_again_is_not_taken_for_the_same() {
         for (key, value) in [
             (
                 "lines",
-                json!([{"category": books.food, "event": books.fair, "amount": 300}]),
+                json!([{"category": books.food, "activity": books.fair, "amount": 300}]),
             ),
             (
                 "lines",
-                json!([{"category": books.food, "event": null, "amount": 200}]),
+                json!([{"category": books.food, "activity": null, "amount": 200}]),
             ),
             ("day", json!("2026-10-08")),
             ("description", json!("Brød")),
@@ -426,11 +445,11 @@ async fn an_entry_that_makes_no_sense_is_refused() {
         };
         let account = their(
             "accounts",
-            json!({"kind": "bank", "name": "Deres", "opening": 0}),
+            json!({"number": 1920, "kind": "bank", "name": "Deres", "opening": 0}),
         )
         .await;
-        let category = their("categories", json!({"kind": "expense", "name": "Deres"})).await;
-        let event = their("events", json!({"name": "Deres", "day": "2026-10-10"})).await;
+        let category = their("categories", json!({"number": 4010, "kind": "expense", "name": "Deres"})).await;
+        let event = their("activities", json!({"name": "Deres", "day": "2026-10-10"})).await;
         let upload = Request::post(format!("{other}/receipts?name=a.pdf"))
             .header(header::COOKIE, &books.ada.0)
             .header(REQUEST_HEADER, "1")
@@ -444,7 +463,7 @@ async fn an_entry_that_makes_no_sense_is_refused() {
             "description": "Deres",
             "noReceipt": "Borte",
             "account": account,
-            "lines": [{"category": category, "event": event, "amount": 1}],
+            "lines": [{"category": category, "activity": event, "amount": 1}],
             "receipts": [],
         });
         let their_entry = their("entries", theirs.clone()).await;
@@ -453,7 +472,7 @@ async fn an_entry_that_makes_no_sense_is_refused() {
             .await
             .refused(404, "not_found");
         books.post("entries", theirs).await.refused(404, "not_found");
-        let of = |category: &str, amount: i64| json!([{"category": category, "event": null, "amount": amount}]);
+        let of = |category: &str, amount: i64| json!([{"category": category, "activity": null, "amount": amount}]);
         let good = || books.expense(100);
         for (entry, code) in [
             (with(good(), "description", json!("")), "required"),
@@ -466,7 +485,7 @@ async fn an_entry_that_makes_no_sense_is_refused() {
                 with(
                     good(),
                     "lines",
-                    json!([{"category": books.food, "event": event, "amount": 1}]),
+                    json!([{"category": books.food, "activity": event, "amount": 1}]),
                 ),
                 "unknown",
             ),
@@ -620,45 +639,85 @@ async fn what_entries_are_recorded_with_can_change() {
         put("settings".to_owned(), new.clone()).await.ok();
         assert_eq!(books.get("books").await["prefix"], "SOL");
 
-        let account = json!({"kind": "bank", "name": "Drift", "opening": 5, "closed": true});
+        let account =
+            json!({"number": 1920, "kind": "bank", "name": "Drift", "opening": 5, "closed": true});
         put(format!("accounts/{}", books.bank), account).await.ok();
         let changed = &books.get("books").await["accounts"][0];
         assert_eq!(
             (&changed["name"], &changed["balance"]),
             (&json!("Drift"), &json!(5))
         );
-        let negative = json!({"kind": "cash", "name": "Kasse", "opening": -1});
+        let negative = json!({"number": 1900, "kind": "cash", "name": "Kasse", "opening": -1});
         books
             .post("accounts", negative)
             .await
             .refused(422, "not_an_amount");
         // Names are told apart, whatever their case, within each kind.
-        let same = |kind: &str| json!({"kind": kind, "name": "mat"});
+        let same = |kind: &str, number: i16| json!({"number": number, "kind": kind, "name": "mat"});
         books
-            .post("categories", same("expense"))
+            .post("categories", same("expense", 4020))
             .await
             .refused(409, "name_taken");
-        books.post("categories", same("income")).await.ok();
+        books.post("categories", same("income", 3020)).await.ok();
+        // So are numbers, which are of the kind they begin with.
+        for (new, code) in [
+            (
+                json!({"number": 1920, "kind": "cash", "name": "Kasse", "opening": 0}),
+                409,
+            ),
+            (
+                json!({"number": 2000, "kind": "cash", "name": "Kasse", "opening": 0}),
+                422,
+            ),
+            (
+                json!({"number": 2910, "kind": "owed", "name": "Gjeld", "opening": 0}),
+                422,
+            ),
+        ] {
+            assert_eq!(books.post("accounts", new).await.status, code);
+        }
+        let wrong = json!({"number": 3500, "name": "Mat", "closed": false});
+        put(format!("categories/{}", books.food), wrong)
+            .await
+            .refused(422, "not_a_number");
+        let owed = books.get("books").await["accounts"][1].clone();
+        assert_eq!(
+            (&owed["kind"], &owed["number"]),
+            (&json!("owed"), &json!(2910))
+        );
+        let path = format!("accounts/{}", owed["id"].as_str().unwrap());
+        let bank = json!({"number": 1930, "kind": "bank", "name": "Gjeld", "opening": 0});
+        put(path.clone(), bank).await.refused(404, "not_found");
+        let renamed = json!({"number": 2920, "kind": "owed", "name": "Gjeld", "opening": 9});
+        put(path, renamed).await.ok();
+        assert_eq!(books.get("books").await["accounts"][1]["balance"], 0);
+        // An activity need not be of a day, and has one name even so.
+        let club = json!({"name": "Fredagsklubb", "day": null});
+        books.post("activities", club.clone()).await.ok();
+        books
+            .post("activities", club)
+            .await
+            .refused(409, "name_taken");
         // One of the same name is another only on another day.
         let again = |day: &str| json!({"name": "høstfest", "day": day});
         books
-            .post("events", again("2026-10-10"))
+            .post("activities", again("2026-10-10"))
             .await
             .refused(409, "name_taken");
-        books.post("events", again("2027-10-10")).await.ok();
-        let category = json!({"name": "Mat og drikke", "closed": false});
+        books.post("activities", again("2027-10-10")).await.ok();
+        let category = json!({"number": 4010, "name": "Mat og drikke", "closed": false});
         put(format!("categories/{}", books.food), category)
             .await
             .ok();
         let taken = again("2027-10-10");
-        put(format!("events/{}", books.fair), taken)
+        put(format!("activities/{}", books.fair), taken)
             .await
             .refused(409, "name_taken");
         let event = json!({"name": "Vinterfest", "day": "2027-01-10"});
-        put(format!("events/{}", books.fair), event.clone())
+        put(format!("activities/{}", books.fair), event.clone())
             .await
             .ok();
-        put(format!("events/{}", Uuid::new_v4()), event)
+        put(format!("activities/{}", Uuid::new_v4()), event)
             .await
             .refused(404, "not_found");
 

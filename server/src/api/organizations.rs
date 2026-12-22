@@ -61,6 +61,13 @@ async fn make(
     .bind(viewer.id)
     .execute(&mut *tx)
     .await?;
+    sqlx::query(
+        "insert into accounts (organization_id, kind, name, opening, number)
+         values ($1, 'owed', 'Skyldige utlegg', 0, 2910)",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
     let detail = json!({ "name": name });
     changes::add(&mut tx, id, viewer.id, Kind::OrganizationMade, detail).await?;
     tx.commit().await?;

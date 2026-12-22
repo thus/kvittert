@@ -20,11 +20,16 @@ pub(crate) enum Kind {
     AccountChanged,
     CategoryMade,
     CategoryChanged,
-    EventMade,
-    EventChanged,
+    ActivityMade,
+    ActivityChanged,
     EntryPosted,
     EntryReversed,
     ReceiptsAdded,
+    BankImported,
+    BankImportUndone,
+    BankLineLinked,
+    BankLineUnlinked,
+    BankLineSkipped,
 }
 
 /// Adds what `user` does, in the transaction that does it.
