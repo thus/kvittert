@@ -1,7 +1,7 @@
 # Regnskap
 
-Accounts for a parents' council (FAU): what comes in and goes out, by account, category and event, with the
-receipts.
+Accounts for a parents' council (FAU): what comes in and goes out, by account, category and activity, with the
+receipts, and the accounts of each year.
 
 - **Server** (`server/`): Rust, Axum and SQLx. Serves the API and the built UI.
 - **Sign-in** (`sign-in/`): a crate of its own, to be shared with Årshjul and arkitektur: OpenID Connect at the
@@ -9,8 +9,9 @@ receipts.
 - **UI** (`ui/`): Vue 3, TypeScript and Vite, with the look of Årshjul.
 - **PostgreSQL** holds everything. The server applies its migrations as it starts.
 
-[docs/design.md](docs/design.md) tells how it works, and what is to come. So far, the treasurer can record what
-comes in and goes out, with receipts, and correct it.
+[docs/design.md](docs/design.md) tells how it works, and what is to come. So far, the treasurer can record outlays
+and pay them back, record what else comes in and goes out, match it with a file from the bank, and print the
+accounts of a year.
 
 ## Try it
 

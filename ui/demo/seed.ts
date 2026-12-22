@@ -82,34 +82,39 @@ async function keepBooks(organization: string, cookie: string): Promise<void> {
     if (!response.ok) throw new Error(`${route}: ${String(response.status)} ${text}`)
     return (JSON.parse(text) as { id: string }).id
   }
-  const account = (kind: string, name: string, opening: number) =>
-    post('accounts', { kind, name, opening })
-  const category = (kind: string, name: string) => post('categories', { kind, name })
-  const event = (name: string, day: string) => post('events', { name, day })
-  const bank = await account('bank', 'Brukskonto', 1_845_250)
-  await account('savings', 'Sparekonto', 2_500_000)
-  const vipps = await account('vipps', 'Vipps', 0)
-  const kiosk = await category('income', 'Kiosk')
-  const raffle = await category('income', 'Loddsalg')
-  const grants = await category('income', 'Tilskudd')
-  const food = await category('expense', 'Mat og drikke')
-  const equipment = await category('expense', 'Utstyr')
-  const prizes = await category('expense', 'Premier')
-  const autumn = await event('Høstfest', '2026-10-16')
-  const christmas = await event('Juleverksted', '2026-12-03')
+  const account = (number: number, kind: string, name: string, opening: number) =>
+    post('accounts', { number, kind, name, opening })
+  const category = (number: number, kind: string, name: string) =>
+    post('categories', { number, kind, name })
+  const activity = (name: string, day: string | null) => post('activities', { name, day })
+  const bank = await account(1920, 'bank', 'Brukskonto', 1_845_250)
+  await account(1930, 'savings', 'Sparekonto', 2_500_000)
+  const vipps = await account(1970, 'vipps', 'Vipps', 0)
+  const kiosk = await category(3010, 'income', 'Kiosk')
+  const raffle = await category(3020, 'income', 'Loddsalg')
+  const grants = await category(3400, 'income', 'Tilskudd')
+  const food = await category(4010, 'expense', 'Mat og drikke')
+  const prizes = await category(4020, 'expense', 'Premier')
+  const equipment = await category(6500, 'expense', 'Utstyr')
+  const fees = await category(7770, 'expense', 'Gebyrer')
+  const club = await activity('Fredagsklubb', null)
+  const autumn = await activity('Høstfest', '2026-10-16')
+  const christmas = await activity('Juleverksted', '2026-12-03')
+  await activity('Sommeravslutning', '2027-06-11')
 
+  type Part = [category: string, activity: string | null, amount: number]
   const record = async (
-    kind: 'income' | 'expense',
+    kind: 'income' | 'expense' | 'outlay' | 'transfer',
     day: string,
     description: string,
     party: string | null,
-    into: string,
-    lines: [category: string, event: string | null, amount: number][],
-    more: { noReceipt?: string; corrects?: string } = {},
+    account: string,
+    parts: Part[],
+    more: { noReceipt?: string; corrects?: string; to?: string; amount?: number } = {},
   ) => {
-    const total = lines.reduce((sum, [, , amount]) => sum + amount, 0)
+    const total = parts.reduce((sum, [, , amount]) => sum + amount, 0)
     const receipts: string[] = []
-    if (kind === 'expense' && !more.noReceipt) {
+    if ((kind === 'expense' || kind === 'outlay') && !more.noReceipt) {
       const name = encodeURIComponent(`${description}.pdf`)
       const page = pdf(['KVITTERING', day, '', `Sum ${(total / 100).toFixed(2)} kr`])
       receipts.push(await post(`receipts?name=${name}`, page))
@@ -120,19 +125,32 @@ async function keepBooks(organization: string, cookie: string): Promise<void> {
       day,
       description,
       party,
-      account: into,
-      lines: lines.map(([category, event, amount]) => ({ category, event, amount })),
+      account,
+      lines: parts.map(([category, activity, amount]) => ({ category, activity, amount })),
       receipts,
       ...more,
     })
   }
+  const pay = (day: string, ...outlays: string[]) =>
+    post('payments', { id: crypto.randomUUID(), day, account: bank, outlays })
+
   await record('income', '2026-09-02', 'Driftstilskudd', 'Kommunen', bank, [
     [grants, null, 1_200_000],
   ])
-  await record('expense', '2026-10-14', 'Pølser, brød og saft', 'Marte Lunde', bank, [
-    [food, autumn, 184_350],
+  const pizza = await record('outlay', '2026-09-11', 'Pizza', 'Jonas Strand', bank, [
+    [food, club, 96_000],
   ])
-  await record('expense', '2026-10-15', 'Premier og pynt', 'Jonas Strand', bank, [
+  await pay('2026-09-14', pizza)
+  const sausages = await record(
+    'outlay',
+    '2026-10-14',
+    'Pølser, brød og saft',
+    'Marte Lunde',
+    bank,
+    [[food, autumn, 184_350]],
+  )
+  await pay('2026-10-19', sausages)
+  await record('expense', '2026-10-15', 'Premier og pynt', 'Nille', bank, [
     [prizes, autumn, 89_900],
     [equipment, autumn, 24_950],
   ])
@@ -140,11 +158,16 @@ async function keepBooks(organization: string, cookie: string): Promise<void> {
     [kiosk, autumn, 642_000],
     [raffle, autumn, 318_000],
   ])
-  const wrong = await record('expense', '2026-12-01', 'Lim og papir', 'Marte Lunde', bank, [
+  await record('transfer', '2026-10-20', 'Oppgjør fra Vipps', null, vipps, [[fees, null, 16_800]], {
+    to: bank,
+    amount: 943_200,
+  })
+  await record('income', '2026-11-13', 'Kiosk', null, vipps, [[kiosk, club, 118_000]])
+  const wrong = await record('outlay', '2026-12-01', 'Lim og papir', 'Marte Lunde', bank, [
     [equipment, christmas, 45_600],
   ])
   await record(
-    'expense',
+    'outlay',
     '2026-12-01',
     'Lim og papir',
     'Marte Lunde',
@@ -153,14 +176,31 @@ async function keepBooks(organization: string, cookie: string): Promise<void> {
     { corrects: wrong },
   )
   await record(
-    'expense',
+    'outlay',
     '2026-12-03',
     'Pepperkaker',
     'Ingrid Solberg',
     bank,
     [[food, christmas, 32_000]],
-    { noReceipt: 'Kjøpt privat, kvitteringen er borte' },
+    { noReceipt: 'Kvitteringen er borte' },
   )
+  await record('outlay', '2026-12-11', 'Brus og snacks', 'Jonas Strand', bank, [
+    [food, club, 41_250],
+  ])
+
+  // As by a file: most of it is recorded above, and some is to be.
+  const line = (day: string, description: string, amount: number) => ({ day, description, amount })
+  await post('bank', {
+    account: bank,
+    file: 'Brukskonto desember.csv',
+    lines: [
+      line('2026-12-07', 'Overføring Marte Lunde FAU-12', -54_600),
+      line('2026-12-08', 'Overføring Ingrid Solberg', -32_000),
+      line('2026-12-14', 'Vipps utbetaling', 115_935),
+      line('2026-12-15', 'Rema 1000 Solbakken', -27_490),
+      line('2026-12-18', 'Gebyr nettbank', -7_500),
+    ],
+  })
 }
 
 const stop = await forward()
