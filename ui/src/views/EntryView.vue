@@ -3,7 +3,9 @@ import { computed, ref, useId, useTemplateRef, watchEffect } from 'vue'
 
 import { api } from '../api'
 import {
+  accountsOf,
   idOf,
+  isUnpaid,
   loadBooks,
   nameIn,
   stateOf,
@@ -13,12 +15,14 @@ import {
   type Reference,
 } from '../books'
 import LoadFailed from '../components/LoadFailed.vue'
+import PayDialog from '../components/PayDialog.vue'
 import ReceiptField from '../components/ReceiptField.vue'
 import ReceiptList from '../components/ReceiptList.vue'
 import ReverseDialog from '../components/ReverseDialog.vue'
 import { followFocus } from '../focus'
 import { formatAmount } from '../money'
-import { wasRecorded } from '../recorded'
+import { takeRecorded } from '../recorded'
+import { postedTo } from '../reports'
 import { useOrganization } from '../session'
 import { errorText, formatDay, formatMoment, t } from '../text'
 import { answered, useUnsaved } from '../unsaved'
@@ -40,9 +44,10 @@ const {
 )
 const failed = computed(() => entryError.value ?? booksError.value)
 followFocus(() => books.value !== undefined && entry.value !== undefined)
-const recorded = wasRecorded(entryId)
+const recorded = takeRecorded() === entryId
 const told = ref<() => string>()
 const reversing = ref(false)
+const paying = ref(false)
 const main = useTemplateRef<HTMLElement>('main')
 
 const name = computed(() => (books.value && entry.value ? idOf(books.value, entry.value) : ''))
@@ -51,6 +56,13 @@ watchEffect(() => {
 })
 /** Whether it still stands, so that it can be corrected. */
 const stands = computed(() => entry.value?.kind !== 'reversal' && !entry.value?.reversedBy)
+/** One that is paid is not reversed before its payment is. */
+const reversible = computed(() => stands.value && !entry.value?.paidBy)
+const partyLabel = computed(() => {
+  // Of money that moved nowhere, or what undid that.
+  if (!entry.value?.account) return t.entry.outlayOf
+  return incoming.value ? t.entry.paidBy : t.entry.paidTo
+})
 /** Whether money came in, or would have if it was not reversed. */
 const incoming = computed(
   () =>
@@ -65,6 +77,7 @@ const links = computed(() => {
     [t.entry.corrects, about.corrects],
     [t.entry.reversedBy, about.reversedBy],
     [t.entry.correctedBy, about.correctedBy],
+    ...about.settles.map((outlay): [string, Reference] => [t.entry.paysFor, outlay]),
   ]
   return all.flatMap(([label, to]) => (to ? [{ label, to }] : []))
 })
@@ -118,6 +131,10 @@ useUnsaved({
   saving: sending,
 })
 
+async function paid() {
+  await reload()
+  if (entry.value && !isUnpaid(entry.value)) main.value?.focus()
+}
 async function reversed() {
   await reload()
   // Else the focus is back at the button, which is still there.
@@ -134,8 +151,13 @@ async function reversed() {
   <main v-else-if="books && entry" id="main" ref="main" class="page narrow stack" tabindex="-1">
     <div>
       <p class="quiet">
-        {{ name }}
-        <span v-if="stateOf(entry)" class="tag">{{ stateOf(entry) }}</span>
+        {{ name }} · {{ t.entry.kinds[entry.kind] }}
+        <span
+          v-if="stateOf(entry) && stateOf(entry) !== t.entry.kinds[entry.kind]"
+          class="tag"
+          :class="{ due: isUnpaid(entry) }"
+          >{{ stateOf(entry) }}</span
+        >
       </p>
       <h1>{{ entry.description }}</h1>
     </div>
@@ -143,62 +165,120 @@ async function reversed() {
       {{ t.entry.saved(name) }}
       <RouterLink to="/entries/new">{{ t.entry.another }}</RouterLink>
     </p>
+    <div v-if="isUnpaid(entry)" class="notice due">
+      <p>
+        {{
+          t.entry.toPay(
+            entry.party ?? '',
+            formatAmount(Math.abs(entry.total)),
+            nameIn(books.accounts, entry.payFrom),
+          )
+        }}
+        {{ t.entry.writeId(name) }}
+      </p>
+    </div>
     <div class="row">
+      <button
+        v-if="treasurer && isUnpaid(entry)"
+        type="button"
+        class="btn primary"
+        @click="paying = true"
+      >
+        {{ t.pay.register }}
+      </button>
       <button type="button" class="btn" @click="copy">{{ t.entry.copyId }}</button>
       <template v-if="treasurer && stands">
-        <RouterLink :to="`/entries/${entry.id}/correct`" class="btn">{{
-          t.entry.correct
-        }}</RouterLink>
-        <button type="button" class="btn" @click="reversing = true">{{ t.entry.reverse }}</button>
+        <RouterLink
+          v-if="entry.kind !== 'payment'"
+          :to="`/entries/${entry.id}/correct`"
+          class="btn"
+          >{{ t.entry.correct }}</RouterLink
+        >
+        <button v-if="reversible" type="button" class="btn" @click="reversing = true">
+          {{ t.entry.reverse }}
+        </button>
       </template>
       <span role="status">{{ told?.() }}</span>
     </div>
+    <p v-if="treasurer && stands && !reversible" class="hint">{{ t.entry.paidStays }}</p>
 
     <section class="sheet stack" :aria-label="name">
       <dl>
         <div>
           <dt>{{ t.entry.amount }}</dt>
-          <dd class="total">{{ formatAmount(entry.total) }} {{ t.kr }}</dd>
+          <dd class="total">
+            {{ formatAmount(entry.kind === 'outlay' ? -entry.total : entry.total) }} {{ t.kr }}
+          </dd>
         </div>
         <div>
           <dt>{{ t.entry.day }}</dt>
           <dd>{{ formatDay(entry.day) }}</dd>
         </div>
-        <div>
+        <div v-if="entry.account">
           <dt>{{ t.entry.account }}</dt>
-          <dd>{{ nameIn(books.accounts, entry.account) }}</dd>
+          <dd>{{ accountsOf(books, entry) }}</dd>
+        </div>
+        <div v-if="entry.payFrom">
+          <dt>{{ t.entry.payFrom }}</dt>
+          <dd>{{ nameIn(books.accounts, entry.payFrom) }}</dd>
         </div>
         <div v-if="entry.party">
-          <dt>{{ incoming ? t.entry.paidBy : t.entry.paidTo }}</dt>
+          <dt>{{ partyLabel }}</dt>
           <dd>{{ entry.party }}</dd>
         </div>
         <div v-if="entry.reason">
           <dt>{{ t.entry.reason }}</dt>
           <dd>{{ entry.reason }}</dd>
         </div>
-        <div v-for="{ label, to } in links" :key="label">
+        <div v-if="entry.paidBy">
+          <dt>{{ t.entry.isPaid }}</dt>
+          <dd>
+            {{ formatDay(entry.paidBy.day) }}, {{ nameIn(books.accounts, entry.paidBy.account) }},
+            <RouterLink :to="`/entries/${entry.paidBy.id}`">{{
+              idOf(books, entry.paidBy)
+            }}</RouterLink>
+          </dd>
+        </div>
+        <div v-for="{ label, to } in links" :key="`${label} ${to.id}`">
           <dt>{{ label }}</dt>
           <dd>
             <RouterLink :to="`/entries/${to.id}`">{{ idOf(books, to) }}</RouterLink>
           </dd>
         </div>
       </dl>
-      <ul class="list ruled" :aria-label="t.entry.lines">
-        <li v-for="(line, index) in entry.lines" :key="index">
-          <span class="of">
-            {{ nameIn(books.categories, line.category) }}
-            <span v-if="line.event" class="quiet">· {{ nameIn(books.events, line.event) }}</span>
-          </span>
-          <span class="amount">{{ formatAmount(line.amount) }}</span>
-        </li>
-      </ul>
+      <table class="table">
+        <caption class="sr-only">
+          {{
+            t.entry.postings
+          }}
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col">{{ t.entry.postings }}</th>
+            <th scope="col" class="amount">{{ t.entry.debit }}</th>
+            <th scope="col" class="amount">{{ t.entry.credit }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="(posting, index) in entry.postings" :key="index">
+            <th scope="row">
+              {{ postedTo(books, posting) }}
+              <span v-if="posting.activity" class="quiet activity">{{
+                nameIn(books.activities, posting.activity)
+              }}</span>
+            </th>
+            <td class="amount">{{ posting.amount > 0 ? formatAmount(posting.amount) : '' }}</td>
+            <td class="amount">{{ posting.amount < 0 ? formatAmount(-posting.amount) : '' }}</td>
+          </tr>
+        </tbody>
+      </table>
       <p class="small quiet">
         {{ t.entry.recorded(entry.recordedBy, formatMoment(entry.recordedAt)) }}
       </p>
     </section>
 
     <section
-      v-if="entry.kind !== 'reversal'"
+      v-if="entry.kind !== 'reversal' && entry.kind !== 'payment'"
       class="stack tight"
       :aria-labelledby="`${id}-receipts`"
     >
@@ -216,6 +296,13 @@ async function reversed() {
         </div>
       </template>
     </section>
+    <PayDialog
+      v-if="paying"
+      :books="books"
+      :outlays="[entry]"
+      @paid="paid"
+      @close="paying = false"
+    />
     <ReverseDialog
       v-if="reversing"
       :books="books"
@@ -248,15 +335,21 @@ dd {
   line-height: 1.3;
 }
 
-.list li {
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 10px 0;
+.table :is(th, td):first-child {
+  padding-left: 0;
 }
 
-.of {
-  min-width: 0;
-  overflow-wrap: anywhere;
+.table :is(th, td):last-child {
+  padding-right: 0;
+}
+
+.activity {
+  display: block;
+  font-size: 13px;
+}
+
+.notice.due {
+  border-color: var(--warn);
+  background: var(--warn-weak);
 }
 </style>

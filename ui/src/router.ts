@@ -7,13 +7,17 @@ import {
 
 import { noteMove } from './focus'
 import { asking, mayDiscard } from './unsaved'
+import ActivitiesView from './views/ActivitiesView.vue'
+import ActivityView from './views/ActivityView.vue'
+import BankView from './views/BankView.vue'
 import EntriesView from './views/EntriesView.vue'
 import EntryFormView from './views/EntryFormView.vue'
 import EntryView from './views/EntryView.vue'
-import EventsView from './views/EventsView.vue'
 import NotFoundView from './views/NotFoundView.vue'
+import OutlaysView from './views/OutlaysView.vue'
 import OverviewView from './views/OverviewView.vue'
 import PeopleView from './views/PeopleView.vue'
+import ReportsView from './views/ReportsView.vue'
 import SettingsView from './views/SettingsView.vue'
 
 export const router = createRouter({
@@ -24,7 +28,11 @@ export const router = createRouter({
     { path: '/entries/new', component: EntryFormView },
     { path: '/entries/:id', component: EntryView, props: true },
     { path: '/entries/:wrongId/correct', component: EntryFormView, props: true },
-    { path: '/events', component: EventsView },
+    { path: '/outlays', component: OutlaysView },
+    { path: '/activities', component: ActivitiesView },
+    { path: '/activities/:id', component: ActivityView, props: true },
+    { path: '/bank', component: BankView },
+    { path: '/reports', component: ReportsView },
     { path: '/settings', component: SettingsView },
     { path: '/people', component: PeopleView },
     { path: '/:path(.*)*', component: NotFoundView },

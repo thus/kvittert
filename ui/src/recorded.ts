@@ -1,10 +1,10 @@
-/** What has just been recorded, for its page to say so once. */
+/** What has just been recorded, for the page one comes to to say so once. */
 let recorded: string | undefined
 export const noteRecorded = (id: string) => {
   recorded = id
 }
-export function wasRecorded(id: string): boolean {
-  const was = recorded === id
+export function takeRecorded(): string | undefined {
+  const id = recorded
   recorded = undefined
-  return was
+  return id
 }

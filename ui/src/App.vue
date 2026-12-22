@@ -18,7 +18,10 @@ const pages = computed(() =>
     ? [
         { path: '/', name: t.overview, shown: true },
         { path: '/entries', name: t.entries, shown: true },
-        { path: '/events', name: t.events, shown: true },
+        { path: '/outlays', name: t.outlays, shown: true },
+        { path: '/activities', name: t.activities, shown: true },
+        { path: '/bank', name: t.bank, shown: true },
+        { path: '/reports', name: t.reports, shown: true },
         { path: '/settings', name: t.settings, shown: organization.treasurer },
         { path: '/people', name: t.people, shown: organization.administrator },
       ].filter(({ shown }) => shown)

@@ -3,23 +3,13 @@ import { computed, useId, watchEffect } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { api } from '../api'
-import {
-  eventsByYear,
-  idOf,
-  loadBooks,
-  nameIn,
-  usePath,
-  yearName,
-  yearOf,
-  years,
-  type Entry,
-} from '../books'
+import { idOf, loadBooks, nameIn, usePath, yearName, yearOf, years, type Entry } from '../books'
 import EntryRows from '../components/EntryRows.vue'
 import LoadFailed from '../components/LoadFailed.vue'
 import { followFocus } from '../focus'
 import { formatAmount, parseAmount } from '../money'
 import { useOrganization } from '../session'
-import { errorText, t } from '../text'
+import { errorText, formatDay, t } from '../text'
 import { useLoad } from '../useLoad'
 
 /** All entries of a year. What is chosen is in the address, to come back to and to send. */
@@ -44,7 +34,7 @@ const chosen = (name: string) =>
   })
 const account = chosen('account')
 const category = chosen('category')
-const event = chosen('event')
+const activity = chosen('activity')
 const search = chosen('q')
 
 const { data: books, error: booksError, reload: reloadBooks } = loadBooks()
@@ -77,15 +67,17 @@ watchEffect(() => {
 })
 
 const filtered = computed(
-  () => !!(account.value || category.value || event.value || search.value.trim()),
+  () => !!(account.value || category.value || activity.value || search.value.trim()),
 )
 /** The lines of an entry that are of what is chosen. */
 const matching = (entry: Entry) =>
   entry.lines.filter(
     (line) =>
       (!category.value || line.category === category.value) &&
-      (!event.value || line.event === event.value),
+      (!activity.value || line.activity === activity.value),
   )
+/** Whether only some lines of entries are asked for. */
+const ofLines = computed(() => !!(category.value || activity.value))
 const plain = (text: string) => text.toLocaleLowerCase(t.locale).replace(/\s+/g, ' ').trim()
 /** All that an entry can be found by. */
 function wordsOf(entry: Entry): string {
@@ -96,7 +88,7 @@ function wordsOf(entry: Entry): string {
   })
   const names = entry.lines.flatMap((line) => [
     nameIn(books.value?.categories ?? [], line.category),
-    nameIn(books.value?.events ?? [], line.event),
+    nameIn(books.value?.activities ?? [], line.activity),
   ])
   return plain(
     [idOf(books.value, entry), entry.description, entry.party ?? '', ...names, ...amounts].join(
@@ -112,12 +104,15 @@ const shown = computed(() => {
   const amount = parseAmount(search.value)
   return (entries.value ?? []).filter(
     (entry) =>
-      (!account.value || entry.account === account.value) &&
-      matching(entry).length > 0 &&
+      (!account.value ||
+        entry.payFrom === account.value ||
+        entry.postings.some((each) => each.account === account.value)) &&
+      (ofLines.value ? matching(entry).length > 0 : true) &&
       (wordsOf(entry).includes(words) || (amount !== undefined && has(entry, amount))),
   )
 })
-const part = (entry: Entry) => matching(entry).reduce((sum, { amount }) => sum + amount, 0)
+const part = (entry: Entry) =>
+  ofLines.value ? matching(entry).reduce((sum, { amount }) => sum + amount, 0) : entry.total
 const sums = computed(() => {
   const kinds = new Map(books.value?.categories.map(({ id, kind }) => [id, kind]))
   let [income, expenses] = [0, 0]
@@ -139,7 +134,7 @@ function clear() {
     :error="failed"
     @retry="(void reloadBooks(), void reload())"
   />
-  <main v-else-if="books && loaded" id="main" class="page narrow stack" tabindex="-1">
+  <main v-else-if="books && loaded" id="main" class="page medium stack" tabindex="-1">
     <div class="head">
       <h1>{{ t.entries }}</h1>
       <RouterLink v-if="treasurer" to="/entries/new" class="btn primary">{{
@@ -196,18 +191,12 @@ function clear() {
         </select>
       </div>
       <div class="field">
-        <label :for="`${id}-event`">{{ t.list.event }}</label>
-        <select :id="`${id}-event`" v-model="event">
+        <label :for="`${id}-activity`">{{ t.list.activity }}</label>
+        <select :id="`${id}-activity`" v-model="activity">
           <option value="">{{ t.list.all }}</option>
-          <optgroup
-            v-for="group in eventsByYear(books)"
-            :key="group.year"
-            :label="yearName(books, group.year)"
-          >
-            <option v-for="each in group.events" :key="each.id" :value="each.id">
-              {{ each.name }}
-            </option>
-          </optgroup>
+          <option v-for="each in books.activities" :key="each.id" :value="each.id">
+            {{ each.name }}{{ each.day ? ` (${formatDay(each.day)})` : '' }}
+          </option>
         </select>
       </div>
     </div>

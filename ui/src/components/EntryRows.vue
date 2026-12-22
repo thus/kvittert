@@ -1,65 +1,118 @@
 <script setup lang="ts">
-import { aboutLines, idOf, stateOf, type Books, type Entry } from '../books'
+import { accountsOf, idOf, nameIn, stateOf, type Books, type Entry } from '../books'
 import { formatAmount } from '../money'
 import { formatDay, t } from '../text'
 
 /** Entries, each a link to its page. `part` is what of one is told of, if not all of it. */
-const { part = (entry: Entry) => entry.total } = defineProps<{
+const { books, part = (entry: Entry) => entry.total } = defineProps<{
   books: Books
   entries: Entry[]
   part?: (entry: Entry) => number
 }>()
+
+const each = (names: string[]) => [...new Set(names.filter(Boolean))].join(', ')
+const categories = ({ lines }: Entry) =>
+  each(lines.map(({ category }) => nameIn(books.categories, category)))
+const activities = ({ lines }: Entry) =>
+  each(lines.map(({ activity }) => nameIn(books.activities, activity)))
+/** What the columns there is no room for on phones would say. */
+const short = (entry: Entry) =>
+  [idOf(books, entry), formatDay(entry.day), activities(entry) || categories(entry)]
+    .filter(Boolean)
+    .join(' · ')
 </script>
 
 <template>
-  <ul class="list">
-    <li v-for="entry in entries" :key="entry.id" class="linked">
-      <div class="what">
-        <p>
-          <RouterLink :to="`/entries/${entry.id}`" class="whole-link">{{
-            entry.description
-          }}</RouterLink>
-          <span v-if="stateOf(entry)" class="tag">{{ stateOf(entry) }}</span>
-        </p>
-        <p class="small quiet">
-          {{ idOf(books, entry) }} · {{ formatDay(entry.day) }} · {{ aboutLines(books, entry) }}
-        </p>
-      </div>
-      <p class="amount">
-        {{ formatAmount(part(entry)) }}
-        <span v-if="part(entry) !== entry.total" class="small quiet of">
-          {{ t.list.of(formatAmount(entry.total)) }}
-        </span>
-      </p>
-    </li>
-  </ul>
+  <div class="sheet">
+    <table class="table">
+      <thead>
+        <tr>
+          <th scope="col" class="wide">{{ t.list.id }}</th>
+          <th scope="col" class="wide">{{ t.list.day }}</th>
+          <th scope="col">{{ t.list.text }}</th>
+          <th scope="col" class="wide">{{ t.list.account }}</th>
+          <th scope="col" class="wide">{{ t.list.activity }}</th>
+          <th scope="col" class="amount">{{ t.list.amount }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-for="entry in entries" :key="entry.id" class="linked">
+          <td class="wide whole">{{ idOf(books, entry) }}</td>
+          <td class="wide whole">{{ formatDay(entry.day) }}</td>
+          <th scope="row">
+            <RouterLink :to="`/entries/${entry.id}`" class="whole-link">{{
+              entry.description
+            }}</RouterLink>
+            <span
+              v-if="stateOf(entry)"
+              class="tag"
+              :class="{ due: stateOf(entry) === t.entry.isUnpaid }"
+              >{{ stateOf(entry) }}</span
+            >
+            <span class="small quiet more only-narrow">{{ short(entry) }}</span>
+            <span class="small quiet more wide-block">{{
+              each([entry.party ?? '', categories(entry)])
+            }}</span>
+          </th>
+          <td class="wide">{{ accountsOf(books, entry) }}</td>
+          <td class="wide">{{ activities(entry) }}</td>
+          <td class="amount">
+            {{ formatAmount(part(entry)) }}
+            <span v-if="Math.abs(part(entry)) !== Math.abs(entry.total)" class="small quiet more">
+              {{ t.list.of(formatAmount(entry.total)) }}
+            </span>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
 </template>
 
 <style scoped>
-li {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 10px 20px;
+.sheet {
+  padding: 0;
 }
 
-.what {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
+.whole {
+  white-space: nowrap;
+}
+
+.table :is(th, td):first-child {
+  padding-left: 20px;
+}
+
+.table :is(th, td):last-child {
+  padding-right: 20px;
 }
 
 .tag {
   margin-left: 8px;
 }
 
-.of {
+.more {
   display: block;
 }
 
-@media (max-width: 640px) {
-  li {
-    padding: 10px 14px;
+.only-narrow {
+  display: none;
+}
+
+@media (max-width: 800px) {
+  .wide,
+  .wide-block {
+    display: none;
+  }
+
+  .only-narrow {
+    display: block;
+  }
+
+  .table :is(th, td) {
+    padding-left: 14px;
+  }
+
+  .table :is(th, td):last-child {
+    padding-right: 14px;
   }
 }
 </style>

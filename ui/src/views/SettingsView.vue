@@ -2,7 +2,7 @@
 import { computed, nextTick, ref, useId, useTemplateRef, watch, watchEffect } from 'vue'
 
 import { api } from '../api'
-import { loadBooks, usePath, type Direction } from '../books'
+import { freeNumber, loadBooks, moneyIn, numbered, usePath, type Direction } from '../books'
 import ItemDialog, { type Item } from '../components/ItemDialog.vue'
 import LoadFailed from '../components/LoadFailed.vue'
 import { followFocus } from '../focus'
@@ -31,17 +31,22 @@ const common = computed(() =>
   KINDS.flatMap((kind) =>
     t.setting.commonCategories[kind]
       .filter(
-        (name) =>
+        ([, name]) =>
           !books.value?.categories.some(
             (each) => each.kind === kind && each.name.toLowerCase() === name.toLowerCase(),
           ),
       )
-      .map((name) => ({ kind, name })),
+      .map(([number, name]) => ({ kind, number, name })),
   ),
 )
 async function addCommon() {
   await runAdd(async () => {
-    for (const category of common.value) await api.post(`${path}/categories`, category)
+    for (const category of common.value) {
+      if (!books.value) return
+      const number = freeNumber(books.value, category.number)
+      await api.post(`${path}/categories`, { ...category, number })
+      await reload()
+    }
   })
   // Also as only some came.
   await reload()
@@ -87,17 +92,19 @@ async function set() {
         </button>
       </div>
       <p class="hint">{{ t.setting.accountsHint }}</p>
-      <p v-if="books.accounts.length === 0" class="empty">{{ t.setting.noAccounts }}</p>
-      <ul v-else class="list">
+      <p v-if="moneyIn(books).length === 0" class="empty">{{ t.setting.noAccounts }}</p>
+      <ul v-if="books.accounts.length > 0" class="list">
         <li v-for="account in books.accounts" :key="account.id">
           <div>
             <p class="name">
-              {{ account.name }}
+              {{ numbered(account) }}
               <span v-if="account.closed" class="tag">{{ t.setting.isClosed }}</span>
             </p>
             <p class="small quiet">
-              {{ t.setting.kinds[account.kind] }} ·
-              {{ t.setting.openingShort(formatAmount(account.opening)) }}
+              {{ t.setting.kinds[account.kind]
+              }}<template v-if="account.kind !== 'owed'">
+                · {{ t.setting.openingShort(formatAmount(account.opening)) }}</template
+              >
             </p>
           </div>
           <button
@@ -137,7 +144,7 @@ async function set() {
           <ul v-if="books.categories.some((each) => each.kind === kind)" class="list">
             <li v-for="each in books.categories.filter((one) => one.kind === kind)" :key="each.id">
               <p class="name">
-                {{ each.name }}
+                {{ numbered(each) }}
                 <span v-if="each.closed" class="tag">{{ t.setting.isClosed }}</span>
               </p>
               <button
@@ -157,7 +164,7 @@ async function set() {
     <section class="stack tight" :aria-labelledby="`${id}-ids`">
       <h2 :id="`${id}-ids`">{{ t.setting.ids }}</h2>
       <p class="hint">{{ t.setting.idsHint }}</p>
-      <dl v-if="books.used" class="sheet fixed">
+      <dl v-if="books.settled" class="sheet fixed">
         <div>
           <dt class="quiet small">{{ t.setting.prefix }}</dt>
           <dd>{{ books.prefix }}</dd>

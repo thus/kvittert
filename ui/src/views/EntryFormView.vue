@@ -1,21 +1,24 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useId, useTemplateRef, watch, watchEffect } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 
 import { api, ApiError } from '../api'
 import {
-  eventsByYear,
   idOf,
   loadBooks,
+  moneyIn,
+  nameIn,
+  NEW_KINDS,
+  numbered,
   usePath,
-  yearName,
-  type Direction,
   type Entry,
+  type NewKind,
   type Receipt,
 } from '../books'
 import LoadFailed from '../components/LoadFailed.vue'
 import ReceiptField from '../components/ReceiptField.vue'
 import { followFocus } from '../focus'
+import type { BankLine } from '../matching'
 import { formatAmount, parseAmount, writeAmount } from '../money'
 import { noteRecorded } from '../recorded'
 import { useOrganization } from '../session'
@@ -24,9 +27,18 @@ import { answered, useUnsaved } from '../unsaved'
 import { useAction, useLoad } from '../useLoad'
 import NotFoundView from './NotFoundView.vue'
 
-/** Records an entry; or, with `wrongId`, what that one should have been. */
+/**
+ * Records an entry; or, with `wrongId`, what that one should have been. The address can say of what
+ * `kind`, for which `activity`, and which transaction of the bank (`line`) it is.
+ */
 const { wrongId = '' } = defineProps<{ wrongId?: string }>()
 const router = useRouter()
+const route = useRoute()
+const asked = (name: string) => {
+  const value = route.query[name]
+  return typeof value === 'string' ? value : ''
+}
+const lineId = asked('line')
 const treasurer = useOrganization()?.treasurer === true
 const path = usePath()
 const id = useId()
@@ -39,28 +51,54 @@ const {
   () => null,
   () => (wrongId === '' ? Promise.resolve(null) : api.get<Entry>(`${path}/entries/${wrongId}`)),
 )
-const failed = computed(() => booksError.value ?? wrongError.value)
-/** Neither a reversal nor what is reversed is corrected. */
-const correctable = computed(
-  () => !wrong.value || (wrong.value.kind !== 'reversal' && !wrong.value.reversedBy),
+/** The transaction it is to record. */
+const {
+  data: line,
+  error: lineError,
+  reload: reloadLine,
+} = useLoad(
+  () => null,
+  async () => {
+    if (lineId === '') return null
+    const { lines } = await api.get<{ lines: BankLine[] }>(`${path}/bank`)
+    // One that is recorded meanwhile is not recorded again.
+    return lines.find((each) => each.id === lineId && !each.entry && !each.skipped) ?? null
+  },
 )
-const ready = computed(() => books.value !== undefined && wrong.value !== undefined)
+const failed = computed(() => booksError.value ?? wrongError.value ?? lineError.value)
+/** Neither a reversal, a payment nor what is reversed is corrected. */
+const correctable = computed(
+  () =>
+    !wrong.value ||
+    (NEW_KINDS.some((kind) => kind === wrong.value?.kind) && !wrong.value.reversedBy),
+)
+const ready = computed(
+  () => books.value !== undefined && wrong.value !== undefined && line.value !== undefined,
+)
 followFocus(() => ready.value || !treasurer)
 
 interface Part {
   key: number
   amount: string
   category: string
-  event: string
+  activity: string
 }
 let keys = 0
-const part = (): Part => ({ key: ++keys, amount: '', category: '', event: '' })
+const part = (amount = ''): Part => ({
+  key: ++keys,
+  amount,
+  category: '',
+  activity: asked('activity'),
+})
 interface Draft {
-  kind: Direction
+  kind: NewKind
   day: string
   description: string
   party: string
   account: string
+  /** Of a transfer. */
+  to: string
+  arrived: string
   noReceipt: string
   parts: Part[]
   receipts: Receipt[]
@@ -71,56 +109,111 @@ const draft = ref<Draft>()
 /** As it began, to tell whether anything is written. */
 let began = ''
 const written = ({ parts, ...rest }: Draft) =>
-  JSON.stringify([rest, parts.map(({ amount, category, event }) => [amount, category, event])])
+  JSON.stringify([
+    rest,
+    parts.map(({ amount, category, activity }) => [amount, category, activity]),
+  ])
 
 watch(
   ready,
   () => {
     if (!books.value || draft.value) return
     const from = wrong.value
-    const open = books.value.accounts.filter(({ closed }) => !closed)
+    const bank = line.value
+    const open = moneyIn(books.value).filter(({ closed }) => !closed)
+    const kinds = kindsFor(bank)
+    const kind = NEW_KINDS.find((each) => each === (from?.kind ?? asked('kind')))
+    const amount = bank ? writeAmount(Math.abs(bank.amount)) : ''
     draft.value = {
-      kind: from?.kind === 'income' ? 'income' : 'expense',
-      day: from?.day ?? books.value.today,
-      description: from?.description ?? '',
+      kind: kind && kinds.includes(kind) ? kind : (kinds[0] ?? 'expense'),
+      day: from?.day ?? bank?.day ?? books.value.today,
+      description: from?.description ?? bank?.description.slice(0, 200) ?? '',
       party: from?.party ?? '',
-      account: from?.account ?? (open.length === 1 ? (open[0]?.id ?? '') : ''),
+      account:
+        from?.payFrom ??
+        from?.account ??
+        bank?.account ??
+        (open.length === 1 ? (open[0]?.id ?? '') : ''),
+      to: from?.to ?? '',
+      arrived: from?.to ? writeAmount(Math.abs(from.total)) : '',
       noReceipt: from?.noReceipt ?? '',
       parts: from
-        ? from.lines.map(({ category, event, amount }) => ({
+        ? from.lines.map(({ category, activity, amount }) => ({
             key: ++keys,
             amount: writeAmount(Math.abs(amount)),
             category,
-            event: event ?? '',
+            activity: activity ?? '',
           }))
-        : [part()],
+        : [part(amount)],
       receipts: from?.receipts ?? [],
     }
+    if (!from && draft.value.kind === 'transfer') toTransfer(draft.value)
     began = written(draft.value)
   },
   { immediate: true },
 )
 
-const accounts = computed(() =>
-  (books.value?.accounts ?? []).filter((each) => !each.closed || each.id === wrong.value?.account),
+/** Those that what comes in or goes out by the bank can be: an outlay is neither. */
+function kindsFor(bank: BankLine | null | undefined): readonly NewKind[] {
+  if (!bank) return NEW_KINDS
+  return bank.amount > 0 ? ['income', 'transfer'] : ['expense', 'transfer']
+}
+const accounts = computed(() => {
+  const from = wrong.value
+  return (books.value ? moneyIn(books.value) : []).filter(
+    ({ id, closed }) => !closed || [from?.account, from?.payFrom, from?.to].includes(id),
+  )
+})
+const activities = computed(() =>
+  (books.value?.activities ?? []).filter(
+    ({ id, closed }) => !closed || wrong.value?.lines.some(({ activity }) => activity === id),
+  ),
 )
 const categories = computed(() =>
   (books.value?.categories ?? []).filter(
     (each) =>
-      each.kind === draft.value?.kind &&
+      each.kind === (draft.value?.kind === 'income' ? 'income' : 'expense') &&
       (!each.closed || wrong.value?.lines.some(({ category }) => category === each.id)),
   ),
 )
-const total = computed(() =>
-  (draft.value?.parts ?? []).reduce((sum, { amount }) => sum + (parseAmount(amount) ?? 0), 0),
-)
+const sumOf = (parts: Part[]) =>
+  parts.reduce((sum, { amount }) => sum + (parseAmount(amount) ?? 0), 0)
+const total = computed(() => sumOf(draft.value?.parts ?? []))
 
-function choose(kind: Direction) {
-  if (!draft.value || draft.value.kind === kind) return
-  draft.value.kind = kind
-  // They are of the other kind.
-  for (const each of draft.value.parts) each.category = ''
+/** The parts of a transfer, which are what it costs, while it is something else; or the other way. */
+let others: Part[] = []
+function toTransfer(now: Draft) {
+  ;[now.parts, others] = [others, now.parts]
+  const [only, ...rest] = others
+  if (only && rest.length === 0) now.arrived = only.amount
+  else if (sumOf(others) > 0) now.arrived = writeAmount(sumOf(others))
+  if (line.value && line.value.amount > 0) {
+    now.to = line.value.account
+    now.account = ''
+  }
 }
+function fromTransfer(now: Draft) {
+  ;[now.parts, others] = [others, now.parts]
+  const [only, ...rest] = now.parts
+  if (!only) now.parts = [part(now.arrived)]
+  else if (rest.length === 0) only.amount = now.arrived
+  if (line.value) now.account = line.value.account
+}
+function choose(kind: NewKind) {
+  const now = draft.value
+  if (!now || now.kind === kind) return
+  const before = now.kind
+  now.kind = kind
+  if (kind === 'transfer') toTransfer(now)
+  else if (before === 'transfer') fromTransfer(now)
+  for (const each of now.parts) {
+    if (!categories.value.some(({ id }) => id === each.category)) each.category = ''
+  }
+}
+const transfers = computed(() => draft.value?.kind === 'transfer')
+const buys = computed(() => draft.value?.kind === 'outlay' || draft.value?.kind === 'expense')
+/** How many parts there must be. */
+const fewest = computed(() => (transfers.value ? 0 : 1))
 
 const form = useTemplateRef<HTMLFormElement>('form')
 const receiptField = useTemplateRef<InstanceType<typeof ReceiptField>>('receiptField')
@@ -143,9 +236,15 @@ const wrongs = computed<Partial<Record<string, string>>>(() => {
   else if (now.day < books.value.begins || now.day > books.value.today) {
     found.day = texts.dayRange(formatDay(books.value.begins))
   }
-  if (!now.description.trim()) found.description = texts.description
+  if (!transfers.value && !now.description.trim()) found.description = texts.description
   if (!now.account) found.account = texts.account
-  if (now.kind === 'expense' && now.receipts.length === 0 && !now.noReceipt.trim()) {
+  if (now.kind === 'outlay' && !now.party.trim()) found.party = texts.party
+  if (transfers.value) {
+    if (!now.to) found.to = texts.account
+    else if (now.to === now.account) found.to = texts.sameAccount
+    if (!parseAmount(now.arrived)) found.arrived = texts.amount
+  }
+  if (buys.value && now.receipts.length === 0 && !now.noReceipt.trim()) {
     found.noReceipt = texts.noReceipt
   }
   return found
@@ -175,6 +274,11 @@ async function removePart(removed: Part) {
 const sending = ref(false)
 /** Whether one chose to lose it, and with it what is being uploaded. */
 let discarded = false
+/** What a transfer is, if one writes nothing. */
+const transferText = (now: Draft) => {
+  const name = (id: string) => nameIn(books.value?.accounts ?? [], id)
+  return t.entry.transferText(name(now.account), name(now.to))
+}
 async function save() {
   if (busy.value) return
   discarded = false
@@ -192,17 +296,20 @@ async function save() {
       id: made,
       kind: now.kind,
       day: now.day,
-      description: now.description,
-      party: now.party,
+      description: now.description.trim() || transferText(now),
+      party: transfers.value ? null : now.party,
       noReceipt: now.noReceipt,
       account: now.account,
-      lines: now.parts.map(({ amount, category, event }) => ({
+      to: transfers.value ? now.to : null,
+      amount: transfers.value ? parseAmount(now.arrived) : null,
+      lines: now.parts.map(({ amount, category, activity }) => ({
         category,
-        event: event || null,
+        activity: activity || null,
         amount: parseAmount(amount),
       })),
       receipts: now.receipts.map((receipt) => receipt.id),
       corrects: wrongId || null,
+      bankLine: line.value?.id ?? null,
     }
     sending.value = true
     try {
@@ -216,7 +323,8 @@ async function save() {
     outcome.complete = true
   })
   if (outcome.complete) {
-    await router.replace(`/entries/${made}`)
+    // Back to the rest of those from the bank.
+    await router.replace(line.value ? '/bank' : `/entries/${made}`)
     return
   }
   await nextTick()
@@ -239,7 +347,11 @@ useUnsaved({
 })
 
 const title = computed(() =>
-  books.value && wrong.value ? t.entry.correctTitle(idOf(books.value, wrong.value)) : t.newEntry,
+  books.value && wrong.value
+    ? t.entry.correctTitle(idOf(books.value, wrong.value))
+    : draft.value?.kind === 'outlay'
+      ? t.newOutlay
+      : t.newEntry,
 )
 watchEffect(() => {
   if (treasurer) document.title = `${title.value} - ${t.app}`
@@ -251,11 +363,18 @@ watchEffect(() => {
   <LoadFailed
     v-else-if="!ready && failed"
     :error="failed"
-    @retry="(void reload(), void reloadWrong())"
+    @retry="(void reload(), void reloadWrong(), void reloadLine())"
   />
+  <main v-else-if="ready && lineId && !line" id="main" class="page narrow stack" tabindex="-1">
+    <h1>{{ t.newEntry }}</h1>
+    <p class="notice">
+      {{ t.errors.already_linked }} <RouterLink to="/bank">{{ t.bank }}</RouterLink>
+    </p>
+  </main>
   <main v-else-if="books && draft" id="main" class="page narrow stack" tabindex="-1">
     <h1>{{ title }}</h1>
     <p v-if="wrong" class="notice">{{ t.entry.correctText(idOf(books, wrong)) }}</p>
+    <p v-if="line" class="notice">{{ t.entry.fromBank(line.description) }}</p>
     <p v-if="accounts.length === 0 || books.categories.length === 0" class="notice">
       {{ t.start }} <RouterLink to="/settings">{{ t.toSettings }}</RouterLink>
     </p>
@@ -266,20 +385,23 @@ watchEffect(() => {
           t.entry.seeRecorded
         }}</a>
       </p>
-      <div class="tabs" role="group" :aria-label="t.entry.kind">
-        <button
-          v-for="kind in ['expense', 'income'] as const"
-          :key="kind"
-          type="button"
-          :aria-pressed="draft.kind === kind"
-          @click="choose(kind)"
-        >
-          {{ t.entry[kind] }}
-        </button>
+      <div class="kinds">
+        <div class="tabs" role="group" :aria-label="t.entry.kind" :aria-describedby="`${id}-kind`">
+          <button
+            v-for="kind in kindsFor(line)"
+            :key="kind"
+            type="button"
+            :aria-pressed="draft.kind === kind"
+            @click="choose(kind)"
+          >
+            {{ t.entry.kinds[kind] }}
+          </button>
+        </div>
+        <p :id="`${id}-kind`" class="hint">{{ t.entry.kindHints[draft.kind] }}</p>
       </div>
 
       <ReceiptField ref="receiptField" v-model="draft.receipts" />
-      <div v-if="draft.kind === 'expense' && draft.receipts.length === 0" class="field">
+      <div v-if="buys && draft.receipts.length === 0" class="field">
         <label :for="`${id}-noReceipt`">{{ t.entry.noReceipt }}</label>
         <p :id="`${id}-noReceipt-hint`" class="hint">{{ t.entry.noReceiptHint }}</p>
         <input
@@ -307,24 +429,59 @@ watchEffect(() => {
           <p v-if="wrongs.day" :id="`${id}-day-error`" class="field-error small">
             {{ wrongs.day }}
           </p>
-          <p :id="`${id}-day-hint`" class="hint">{{ t.entry.dayHint }}</p>
+          <p :id="`${id}-day-hint`" class="hint">{{ t.entry.dayHints[draft.kind] }}</p>
         </div>
         <div class="field">
           <label :for="`${id}-account`">{{
-            draft.kind === 'income' ? t.entry.paidInto : t.entry.paidFrom
+            draft.kind === 'income'
+              ? t.entry.paidInto
+              : draft.kind === 'outlay'
+                ? t.entry.payFrom
+                : t.entry.paidFrom
           }}</label>
           <select v-model="draft.account" v-bind="checked('account')">
             <option value="" disabled>{{ t.entry.choose }}</option>
             <option v-for="each in accounts" :key="each.id" :value="each.id">
-              {{ each.name }}
+              {{ numbered(each) }}
             </option>
           </select>
           <p v-if="wrongs.account" :id="`${id}-account-error`" class="field-error small">
             {{ wrongs.account }}
           </p>
         </div>
+        <template v-if="transfers">
+          <div class="field">
+            <label :for="`${id}-arrived`">{{ t.entry.arrived }}</label>
+            <input
+              v-model="draft.arrived"
+              type="text"
+              inputmode="decimal"
+              autocomplete="off"
+              class="amount"
+              v-bind="checked('arrived')"
+            />
+            <p v-if="wrongs.arrived" :id="`${id}-arrived-error`" class="field-error small">
+              {{ wrongs.arrived }}
+            </p>
+          </div>
+          <div class="field">
+            <label :for="`${id}-to`">{{ t.entry.paidInto }}</label>
+            <select v-model="draft.to" v-bind="checked('to')">
+              <option value="" disabled>{{ t.entry.choose }}</option>
+              <option v-for="each in accounts" :key="each.id" :value="each.id">
+                {{ numbered(each) }}
+              </option>
+            </select>
+            <p v-if="wrongs.to" :id="`${id}-to-error`" class="field-error small">
+              {{ wrongs.to }}
+            </p>
+          </div>
+        </template>
         <div class="field">
-          <label :for="`${id}-description`">{{ t.entry.description }}</label>
+          <label :for="`${id}-description`"
+            >{{ t.entry.description }}
+            <span v-if="transfers" class="quiet optional">({{ t.entry.optional }})</span></label
+          >
           <input
             v-model="draft.description"
             type="text"
@@ -336,18 +493,24 @@ watchEffect(() => {
             {{ wrongs.description }}
           </p>
         </div>
-        <div class="field">
+        <div v-if="!transfers" class="field">
           <label :for="`${id}-party`"
-            >{{ draft.kind === 'income' ? t.entry.paidBy : t.entry.paidTo }}
-            <span class="quiet optional">({{ t.entry.optional }})</span></label
+            ><template v-if="draft.kind === 'outlay'">{{ t.entry.outlayBy }}</template
+            ><template v-else
+              >{{ draft.kind === 'income' ? t.entry.paidBy : t.entry.paidTo }}
+              <span class="quiet optional">({{ t.entry.optional }})</span></template
+            ></label
           >
           <input
-            :id="`${id}-party`"
             v-model="draft.party"
             type="text"
             autocomplete="off"
             maxlength="100"
+            v-bind="checked('party')"
           />
+          <p v-if="wrongs.party" :id="`${id}-party-error`" class="field-error small">
+            {{ wrongs.party }}
+          </p>
         </div>
       </div>
 
@@ -385,7 +548,7 @@ watchEffect(() => {
               <select v-model="each.category" v-bind="checked(`category-${each.key}`)">
                 <option value="" disabled>{{ t.entry.choose }}</option>
                 <option v-for="category in categories" :key="category.id" :value="category.id">
-                  {{ category.name }}
+                  {{ numbered(category) }}
                 </option>
               </select>
               <p
@@ -397,22 +560,16 @@ watchEffect(() => {
               </p>
             </div>
             <div class="field">
-              <label :for="`${id}-event-${each.key}`">{{ t.entry.event }}</label>
-              <select :id="`${id}-event-${each.key}`" v-model="each.event">
-                <option value="">{{ t.entry.noEvent }}</option>
-                <optgroup
-                  v-for="group in eventsByYear(books)"
-                  :key="group.year"
-                  :label="yearName(books, group.year)"
-                >
-                  <option v-for="event in group.events" :key="event.id" :value="event.id">
-                    {{ event.name }}
-                  </option>
-                </optgroup>
+              <label :for="`${id}-activity-${each.key}`">{{ t.entry.activity }}</label>
+              <select :id="`${id}-activity-${each.key}`" v-model="each.activity">
+                <option value="">{{ t.entry.noActivity }}</option>
+                <option v-for="activity in activities" :key="activity.id" :value="activity.id">
+                  {{ activity.name }}{{ activity.day ? ` (${formatDay(activity.day)})` : '' }}
+                </option>
               </select>
             </div>
           </div>
-          <div v-if="draft.parts.length > 1" class="remove">
+          <div v-if="draft.parts.length > fewest" class="remove">
             <button
               type="button"
               class="btn small"
@@ -425,9 +582,11 @@ watchEffect(() => {
         </component>
         <div class="row">
           <button type="button" class="btn small" data-split @click="addPart">
-            {{ t.entry.split }}
+            {{ transfers && draft.parts.length === 0 ? t.entry.addFee : t.entry.split }}
           </button>
-          <span v-if="draft.parts.length === 1" class="hint">{{ t.entry.splitHint }}</span>
+          <span v-if="draft.parts.length <= 1" class="hint">{{
+            draft.parts.length === 1 ? t.entry.splitHint : t.entry.feeHint
+          }}</span>
           <strong v-else class="sum amount"
             >{{ t.entry.total }} {{ formatAmount(total) }} {{ t.kr }}</strong
           >
@@ -438,17 +597,21 @@ watchEffect(() => {
         <button type="submit" class="btn primary" :aria-disabled="busy">
           {{ wrong ? t.entry.saveCorrection : t.entry.save }}
         </button>
-        <RouterLink :to="wrongId ? `/entries/${wrongId}` : '/entries'" class="btn">{{
-          t.cancel
-        }}</RouterLink>
+        <RouterLink
+          :to="wrongId ? `/entries/${wrongId}` : line ? '/bank' : '/entries'"
+          class="btn"
+          >{{ t.cancel }}</RouterLink
+        >
       </div>
     </form>
   </main>
 </template>
 
 <style scoped>
-.tabs {
-  justify-self: start;
+.kinds {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
 }
 
 .pair,
@@ -490,6 +653,10 @@ watchEffect(() => {
 }
 
 @media (max-width: 640px) {
+  .sheet {
+    padding: 16px 14px;
+  }
+
   .pair,
   .three {
     grid-template-columns: minmax(0, 1fr);
