@@ -1,10 +1,10 @@
 # Design
 
-Accounts for a parents' council (FAU): what comes in and goes out, by account, category and event, with the
-receipts, and a report for the yearly meeting. The stack and look are those of Årshjul: Axum, SQLx and
+Accounts for a parents' council (FAU): what comes in and goes out, by account and activity, with the receipts,
+and the yearly accounts. The stack and look are those of Årshjul: Axum, SQLx and
 PostgreSQL behind a Vue 3 UI.
 
-Status: steps 1 and 2 of [what to build](#what-to-build-in-order) are built. The rest is to come.
+Status: steps 1 to 4 of [what to build](#what-to-build-in-order) are built. The rest is to come.
 
 ## Names
 
@@ -20,26 +20,29 @@ and the settings, which begin with `LEDGER_`.
 | Approval of expenses | None. All who have access see everything, and changes are logged                        |
 | Payments             | Made in the bank. The app gives an ID to write in the payment, and moves no money       |
 | Year                 | The school year, from 1 August to 31 July, called 2026/27. The first month is a setting |
+| Transactions         | A CSV file from DNB's online bank, uploaded by the treasurer                            |
 | Vipps                | An account of its own, as the money reaches the bank some days later                    |
 | Organizations        | One for now, but each table belongs to an organization from the start                   |
-| When things count    | When money moves. What is still to be paid is listed beside the result                  |
+| When things count    | On the day of the purchase or sale. What is owed to those who paid is a debt until then |
 | History              | What is posted is never changed or deleted, but reversed and recorded again             |
 
 The accounts begin on 1 August 2026, with the balances of that day. What has happened since is recorded
 afterwards, so that the first yearly report is whole.
 
-Everything is recorded by hand. Importing the bank's CSV, and matching payments by ID, is left for if that turns
-out to be too much work.
-
 Left out: claims from parents, payment files, invoicing, payroll, VAT and direct connections to the bank.
+
+**No API from DNB.** Its account API is only for licensed third parties, also for a customer's own accounts, and
+its commercial APIs have no transactions (developer.dnb.no, read in December 2026). A licensed go-between such as
+Enable Banking could fetch them, if its free use covers an organization. It would be one more source of the same
+lines, so nothing but the import would change.
 
 ## Who may do what
 
-| Role          | May                                                                          |
-| ------------- | ---------------------------------------------------------------------------- |
-| Viewer        | See everything, receipts included, and export. For the board and the auditor |
-| Treasurer     | Also record and correct, keep accounts, events and budget, and close a year  |
-| Administrator | Invite and remove people, set their roles, and open a closed year            |
+| Role          | May                                                                             |
+| ------------- | ------------------------------------------------------------------------------- |
+| Viewer        | See everything, receipts included, and export. For the board and the auditor    |
+| Treasurer     | Also record and correct, keep accounts, activities and budget, and close a year |
+| Administrator | Invite and remove people, set their roles, and open a closed year               |
 
 Everyone who is in can see. Treasurer and administrator are given separately, and one person can be both. An
 organization always has an administrator, and is told to have two.
@@ -61,40 +64,75 @@ The People page therefore asks for a second one.
 
 ## Model
 
-- An **account** is where money is: bank, savings, Vipps or cash. It has an opening balance.
-- A **category** is of income or expense, such as "Kiosk" or "Food".
-- An **event** has a name, a date and a school year. It has a page with its income, expenses, result, receipts,
-  budget, and what is still to be paid. It can be copied to a new year, without its entries.
-- An **entry** is money in, money out or a transfer. It has an ID, a date, a description, an account, and one or
-  more lines of amount, category and perhaps event. One receipt can thus be split between events.
-- A **receipt** is a PDF, JPEG, PNG or WebP file. An entry can have several. It cannot be replaced once the entry
-  is posted. An expense without one needs an explanation.
-- A **budget** has an amount for each category, for the year as a whole and for each event.
+- An **account** is where money is: bank, savings, Vipps or cash. It has a number and an opening balance. One more,
+  **owed for expenses**, is made with the organization, and is what it owes those who have paid for something.
+- A **category** is of income or expense, such as "Kiosk" or "Food", and has a number.
+- An **activity** is what money is for, such as a summer party or a weekly club. It can have a date, but need not,
+  and goes on from year to year until it is closed. It has a page with its income, expenses and result.
+- An **entry** has an ID, a date, a description, and lines of amount, category and perhaps activity. One receipt can
+  thus be split between activities. It is one of:
 
-Underneath, bookkeeping is double-entry: each entry has postings that add up to zero, which the database
-enforces. People never see debit and credit. Amounts are whole øre.
+| Kind     | Is                                                   | Debit             | Credit            |
+| -------- | ---------------------------------------------------- | ----------------- | ----------------- |
+| Outlay   | What someone paid themselves, and is to be paid back | Category          | Owed for expenses |
+| Payment  | Paying back one or more outlays                      | Owed for expenses | Account           |
+| Expense  | What was paid from an account at once                | Category          | Account           |
+| Income   | What came in                                         | Account           | Category          |
+| Transfer | Between accounts, perhaps with a fee                 | Account (and fee) | Account           |
+| Reversal | What undoes another                                  | As that, turned   | As that, turned   |
+
+- A **receipt** is a PDF, JPEG, PNG or WebP file. An entry can have several. It cannot be replaced once the entry
+  is posted. An outlay or expense without one needs an explanation.
+- A **bank line** is a transaction from the bank's file. It is linked to the entry that records it, or set aside.
+
+Bookkeeping is double-entry: each entry has postings that add up to zero, which the database enforces. The
+treasurer never has to choose debit or credit, but each entry shows them. Amounts are whole øre.
+
+### Numbers
+
+Accounts and categories are numbered as in the Norwegian standard chart: 1000 to 1999 for where money is, 2000 to
+2999 for debt, 3000 to 3999 for income, and 4000 to 8999 for expenses. No two have the same.
 
 ### Correcting
 
 An entry is never changed, which the database refuses. To **correct** one, the treasurer changes a copy of it: the
 wrong one is reversed and the right one recorded, together, and the receipts are of both. To **reverse** one is to
 undo it only, with a reason. A reversal is an entry with an ID of its own, on the same day as what it undoes, so
-that nothing is left of it in any year or event. Receipts can be added to an entry later, but not removed.
+that nothing is left of it in any year or activity. Receipts can be added to an entry later, but not removed.
 
 Accounts and categories are closed rather than deleted. An opening balance can be corrected, which is logged. What
 IDs begin with, and the first day of the accounts, are settled once something is recorded.
 
+A paid outlay can be corrected as long as it is still an outlay of the same amount: the payment then is of the new
+one. For anything else, the payment is reversed first. No payment is from before the purchase.
+
 ### Paying someone back
 
-1. The treasurer adds the receipt: a file dragged in, a picture pasted, or a photo from the phone.
-2. They fill in amount, date of purchase, category, event and who paid.
-3. They choose **Already paid**, which posts it, or **To be reimbursed**, which puts it under To pay.
-4. To pay shows the **payment ID**, with a button to copy it. The treasurer writes it in the message field of the
-   payment in the bank.
-5. Once paid, they mark it so, with the date and account. Only then is it posted, on the date of the payment.
+1. The treasurer adds the receipt, and fills in who paid, the date of the purchase, amount, category, activity, and
+   the account it is to be paid from. It is posted at once, and stands as **to be paid**.
+2. The outlay shows its ID, with a button to copy it. The treasurer writes it in the message field of the payment
+   in the bank.
+3. Once it is paid, they say so on the page of the outlay, or by matching the transaction from the bank. One
+   payment can be of several outlays, each in full.
 
-What is under To pay can be changed or cancelled, which is logged. Several receipts for one person can be one
-entry, so that one payment has one ID.
+### Transactions from the bank
+
+The treasurer downloads a CSV file in the online bank, chooses the account, and uploads it. The browser reads the
+file and shows what it found, and they can choose the columns themselves if it guessed wrong, as banks change
+these files without saying so. The server gets only day, text and amount.
+
+Files may overlap. As the lines have no ID, they are counted: of those with the same day, text and amount, only as
+many are added as the file has more of than are there. Those from before the accounts begin, or of a day to come, are left out. An upload can be undone while none of its lines are linked.
+
+For each line, the app suggests what it is:
+
+1. The outlays whose IDs are in the text, if they come to the amount.
+2. An entry of the same amount on that account within a few days, which no line is linked to.
+3. The only unpaid outlay of that amount, unless the text has the ID of another.
+
+The treasurer confirms, or records the line as something new, with day, amount and account filled in. A line that
+is not for the accounts is set aside. An entry and its line must be of the same amount on the same account. If the
+entry is reversed, the line is again to be recorded.
 
 ### The ID
 
@@ -111,13 +149,13 @@ Such as `FAU-142`: a prefix chosen for the organization, and a number.
 
 ### Vipps
 
-- Sales are recorded in full as income to the Vipps account, on the day of the event.
-- When the money reaches the bank, the treasurer records a **payout**: what arrived, and any fee. The app moves
-  the full amount from Vipps to the bank, and posts the fee as an expense, on the event if one is chosen.
-- What is left on the Vipps account is what is on its way. The overview tells of money there for over 7 days.
+- Sales are recorded in full as income to the Vipps account, on the day of the sale.
+- When the money reaches the bank, the treasurer records a **transfer**: what arrived, and any fee. The app moves
+  the full amount from Vipps to the bank, and posts the fee as an expense, on an activity if one is chosen.
+- What is left on the Vipps account is what is on its way.
 - Fees that are invoiced rather than withheld are recorded as any other expense.
 
-So an event has its income at once, and what is on its way on 31 July is in the balance of the right year.
+So an activity has its income at once, and what is on its way on 31 July is in the balance of the right year.
 
 ### Checking against the bank
 
@@ -132,28 +170,36 @@ checked on the last day, and money on its way from Vipps. Only accounts that do 
 Once closed, nothing can be posted in the year. Balances carry on by themselves. A mistake found later is
 corrected in the open year, or an administrator opens the closed one, with a reason that is logged.
 
-## Exports
+## Reports
 
-| Format | For                | Has                                                                                                                                                       |
-| ------ | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| PDF    | The yearly meeting | Result by category with budget and last year, result of each event, balance of each account at start and end, what is still to be paid, and lines to sign |
-| CSV    | Lists to work on   | All entries of the year                                                                                                                                   |
-| ZIP    | The auditor        | The PDF, the CSV, all receipts named by ID, the change log, and a list of payments to the treasurer                                                       |
+Each is of a year, is shown on a page, and can be printed or saved as a PDF by the browser, or downloaded as a CSV
+file that spreadsheets open.
 
-The PDF has no names of those paid back. It is made by the server, as the ZIP needs it too. As in Årshjul, text
-that begins as a formula is defused in spreadsheets.
+| Report           | Has                                                                         |
+| ---------------- | --------------------------------------------------------------------------- |
+| Income statement | Each category with this year and the last, and the result                   |
+| Balance sheet    | Each account at the start and end of the year, what is owed, and equity     |
+| Activities       | Income, expenses and result of each activity, by category                   |
+| General ledger   | Each account and category with all its postings, and the balance after each |
+| Journal          | All entries by number, with debit and credit                                |
+
+The first three are printed together as the accounts for the yearly meeting, with lines to sign. They have no names
+of those paid back. As in Årshjul, text that begins as a formula is defused in spreadsheets.
+
+Equity is not posted to: it is the opening balances and the results since. The auditor's ZIP, with all receipts, is
+to come with the closing of a year.
 
 ## Screens
 
-- **Overview**: balance of each account, result so far against budget, what is to be paid, and what needs attention.
-- **Entries**: all of a year, with search by text, ID and amount, and filters by account, category and event.
-- **To pay**: with IDs to copy.
-- **Events**, and a page for each.
-- **Reports**: year, budget, closing and exports.
-- **Settings**: accounts, categories, people and organization.
+- **Overview**: balance of each account, what is owed, what is to be done, and the latest entries.
+- **Entries**: a table of all in a year, with search and filters.
+- **Outlays**: those to be paid, with IDs to copy, and those paid.
+- **Activities**, and a page for each.
+- **Bank**: transactions to be recorded, and the upload.
+- **Reports** and **Settings**.
 
 The look, controls and dialogs are Årshjul's, light and dark, in Norwegian and English. Adding a receipt and
-finding a payment ID must work well on a phone.
+finding an ID must work well on a phone.
 
 ## Several organizations
 
@@ -185,10 +231,10 @@ those it covers. Whether it covers a small FAU is not settled, but five years is
 ## What to build, in order
 
 1. Shared sign-in, server skeleton, Compose stacks for demo and tests, invitations and roles.
-2. Accounts, categories, events and entries with receipts and IDs.
-3. To pay, transfers and Vipps payouts.
-4. Budget, overview and event pages.
-5. Checking against the bank, closing a year, and exports.
+2. Accounts, categories, activities, and entries with receipts and IDs.
+3. Outlays and payments, transfers, numbers, and transactions from the bank's file.
+4. Reports.
+5. Budget, checking against the bank, closing a year, and the auditor's ZIP.
 6. Server setup with backups.
 
-Later: a choice of organization, and links to Årshjul.
+Later: a choice of organization, links to Årshjul, and fetching transactions through a licensed go-between.
