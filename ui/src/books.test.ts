@@ -1,16 +1,9 @@
 import { expect, test } from 'vitest'
 
-import { idOf, yearName, yearOf, years, type Books } from './books'
+import { freeNumber, idOf, yearName, yearOf, years } from './books'
+import { books as some } from './testing'
 
-const books: Books = {
-  prefix: 'FAU',
-  begins: '2026-08-01',
-  used: true,
-  today: '2027-08-03',
-  accounts: [],
-  categories: [],
-  events: [],
-}
+const books = { ...some, today: '2027-08-03' }
 
 test('a school year goes from August to July', () => {
   expect(yearOf(books, '2027-07-31')).toBe(2026)
@@ -30,4 +23,10 @@ test('a calendar year is only itself', () => {
 
 test('an entry is known by its ID', () => {
   expect(idOf(books, { number: 142 })).toBe('FAU-142')
+})
+
+test('a number is one that nothing else has', () => {
+  expect(freeNumber(books, 1920)).toBe(1921)
+  expect(freeNumber(books, 4010, 10)).toBe(4020)
+  expect(freeNumber(books, 5000)).toBe(5000)
 })

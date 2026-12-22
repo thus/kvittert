@@ -1,0 +1,101 @@
+// Guesses what records each transaction of the bank, for the treasurer to confirm.
+import { isUnpaid, type Books, type Entry, type Reference } from './books'
+
+/** As the server tells it (server/src/api/bank.rs). */
+export interface BankLine {
+  id: string
+  account: string
+  day: string
+  description: string
+  amount: number
+  entry: Reference | null
+  skipped: boolean
+}
+
+export type Suggestion = { pays: Entry[] } | { is: Entry }
+
+/** How long after the bank, or before, one may have recorded it. */
+const DAYS = 7
+const DAY = 24 * 60 * 60 * 1000
+const apart = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / DAY
+
+/** The numbers of the IDs in `text`, as of "FAU-12" and "fau 12". */
+export function numbersIn(prefix: string, text: string): number[] {
+  const ids = text.matchAll(new RegExp(`(?<![A-Z0-9])${prefix}[\\s-]{0,3}(\\d+)`, 'gi'))
+  return [...new Set([...ids].map(([, number]) => Number(number)))]
+}
+
+/** The numbers of the outlays that `text` has the IDs of, or of what each was corrected to. */
+function outlaysIn(books: Books, entries: Entry[], text: string): Set<number> {
+  const outlays = new Map(
+    entries.filter(({ kind }) => kind === 'outlay').map((outlay) => [outlay.number, outlay]),
+  )
+  const found = new Set<number>()
+  for (let number of numbersIn(books.prefix, text)) {
+    let corrected = outlays.get(number)?.correctedBy
+    while (corrected) {
+      number = corrected.number
+      corrected = outlays.get(number)?.correctedBy
+    }
+    if (outlays.has(number)) found.add(number)
+  }
+  return found
+}
+
+/** What `lines` that are not recorded may be, by their ids. Nothing is suggested for two of them. */
+export function suggest(
+  books: Books,
+  lines: BankLine[],
+  entries: Entry[],
+): Map<string, Suggestion> {
+  const found = new Map<string, Suggestion>()
+  const unpaid = new Set(entries.filter(isUnpaid))
+  const linked = new Set(lines.map(({ entry, account }) => `${entry?.id ?? ''} ${account}`))
+  const open = lines
+    .filter(({ entry, skipped }) => !entry && !skipped)
+    .sort((a, b) => a.day.localeCompare(b.day))
+    .map((line) => ({ line, named: outlaysIn(books, entries, line.description) }))
+
+  const pay = (line: BankLine, outlays: Entry[]) => {
+    found.set(line.id, { pays: outlays })
+    for (const outlay of outlays) unpaid.delete(outlay)
+  }
+  /** Finds the entry nearest in time that is `like` it and of as much on the account. */
+  const link = (line: BankLine, like: (entry: Entry) => boolean = () => true) => {
+    const [nearest] = entries
+      .filter(
+        (entry) =>
+          entry.kind !== 'reversal' &&
+          !entry.reversedBy &&
+          !linked.has(`${entry.id} ${line.account}`) &&
+          apart(entry.day, line.day) <= DAYS &&
+          entry.postings.some(
+            ({ account, amount }) => account === line.account && amount === line.amount,
+          ) &&
+          like(entry),
+      )
+      .sort((a, b) => apart(a.day, line.day) - apart(b.day, line.day))
+    if (!nearest) return
+    found.set(line.id, { is: nearest })
+    linked.add(`${nearest.id} ${line.account}`)
+  }
+
+  // Those with IDs first, for none of what they name to be taken by one that only is of as much.
+  for (const { line, named } of open) {
+    const outlays = [...unpaid]
+      .filter(({ number, day }) => named.has(number) && day <= line.day)
+      .sort((a, b) => a.number - b.number)
+    const total = outlays.reduce((sum, outlay) => sum + outlay.total, 0)
+    if (outlays.length > 0 && total === line.amount) pay(line, outlays)
+    else link(line, ({ settles }) => settles.some(({ number }) => named.has(number)))
+  }
+  for (const { line } of open) if (!found.has(line.id)) link(line)
+  for (const { line, named } of open) {
+    if (found.has(line.id) || named.size > 0) continue
+    const owed = [...unpaid].filter(
+      (outlay) => outlay.total === line.amount && outlay.day <= line.day,
+    )
+    if (owed.length === 1) pay(line, owed)
+  }
+  return found
+}

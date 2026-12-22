@@ -1,0 +1,90 @@
+import { expect, it } from 'vitest'
+
+import { numbersIn, suggest, type BankLine } from './matching'
+import { books, entry } from './testing'
+
+const line = (id: string, amount: number, description = 'Overføring', day = '2026-10-12') =>
+  ({
+    id,
+    account: 'bank',
+    day,
+    description,
+    amount,
+    entry: null,
+    skipped: false,
+  }) satisfies BankLine
+/** What each is, as "pays 1 2" or "is 3". */
+const told = (...of: Parameters<typeof suggest>) =>
+  Object.fromEntries(
+    [...suggest(...of)].map(([id, found]) => [
+      id,
+      'is' in found
+        ? `is ${String(found.is.number)}`
+        : `pays ${found.pays.map(({ number }) => number).join(' ')}`,
+    ]),
+  )
+
+it('finds IDs however they are written', () => {
+  expect(numbersIn('FAU', 'Til Marte: FAU-12, fau 13 og FAU12')).toEqual([12, 13])
+  expect(numbersIn('FAU', 'XFAU-12 NAUFAU-1 FAU')).toEqual([])
+})
+
+it('knows a payment by its IDs, and else by what only one outlay is of', () => {
+  const outlays = [entry(1, 'outlay', -100), entry(2, 'outlay', -100), entry(3, 'outlay', -70)]
+  const lines = [line('a', -100), line('b', -200, 'FAU-1 FAU-2'), line('c', -70)]
+  expect(told(books, lines, outlays)).toEqual({ b: 'pays 1 2', c: 'pays 3' })
+  // Two that are owed as much are not guessed between, nor is a wrong amount.
+  expect(told(books, [line('a', -100), line('b', -90, 'FAU-1')], outlays)).toEqual({})
+  // Nor is one that names another.
+  expect(told(books, [line('a', -70, 'FAU-1')], outlays)).toEqual({})
+  // The one that is left is not one of two.
+  expect(told(books, [line('a', -100), line('b', -100, 'FAU-1')], outlays)).toEqual({
+    b: 'pays 1',
+    a: 'pays 2',
+  })
+  const paid = { ...entry(3, 'outlay', -70), paidBy: { id: 'p', number: 4, day: '', account: '' } }
+  expect(told(books, [line('c', -70)], [paid])).toEqual({})
+})
+
+it('knows an outlay by the ID it had before it was corrected', () => {
+  const wrong = {
+    ...entry(1, 'outlay', -75),
+    correctedBy: { id: '', number: 3 },
+    reversedBy: { id: '', number: 2 },
+  }
+  const right = { ...entry(3, 'outlay', -75), corrects: { id: '', number: 1 } }
+  expect(told(books, [line('a', -75, 'FAU-1')], [wrong, right])).toEqual({ a: 'pays 3' })
+})
+
+it('knows which of two payments that are alike a line is of', () => {
+  const payment = (number: number, outlay: number) => ({
+    ...entry(number, 'expense', -75),
+    kind: 'payment' as const,
+    settles: [{ id: '', number: outlay }],
+  })
+  const outlays = [entry(1, 'outlay', -75), entry(2, 'outlay', -75)].map((outlay) => ({
+    ...outlay,
+    paidBy: { id: '', number: 0, day: '', account: '' },
+  }))
+  const lines = [line('a', -75, 'FAU-2'), line('b', -75, 'FAU-1')]
+  expect(told(books, lines, [...outlays, payment(3, 1), payment(4, 2)])).toEqual({
+    a: 'is 4',
+    b: 'is 3',
+  })
+  // One that names nothing does not take what a later one names, nor is a wrong ID in the way.
+  const plain = [line('a', -75, 'Kiwi', '2026-10-09'), line('b', -75, 'FAU-1')]
+  expect(told(books, plain, [...outlays, payment(3, 1)])).toEqual({ b: 'is 3' })
+  expect(told(books, [line('a', -75, 'FAU-2')], [...outlays, payment(3, 1)])).toEqual({
+    a: 'is 3',
+  })
+})
+
+it('knows what is recorded already, once and within some days', () => {
+  const bought = [entry(1, 'expense', -75), { ...entry(2, 'expense', -75), day: '2026-10-12' }]
+  const lines = [line('a', -75), line('b', -75), line('c', -75)]
+  expect(told(books, lines, bought)).toEqual({ a: 'is 2', b: 'is 1' })
+  expect(told(books, [line('a', -75, '', '2026-11-12')], bought)).toEqual({})
+  const recorded = { ...line('x', -75), entry: { id: 'entry-2', number: 2 } }
+  expect(told(books, [recorded, line('a', -75)], bought)).toEqual({ a: 'is 1' })
+  expect(told(books, [{ ...line('a', -75), account: 'vipps' }], bought)).toEqual({})
+})

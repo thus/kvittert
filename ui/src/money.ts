@@ -31,5 +31,5 @@ export const formatAmount = (amount: number): string =>
 /** As it is written in a field, without what keeps thousands apart. */
 export const writeAmount = (amount: number): string =>
   new Intl.NumberFormat(t.locale, { minimumFractionDigits: 2, useGrouping: false }).format(
-    amount / 100,
+    amount / 100 + 0,
   )

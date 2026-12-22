@@ -6,12 +6,15 @@ import { useOrganization } from './session'
 import { t } from './text'
 import { useLoad, type Loaded } from './useLoad'
 
-export type AccountKind = 'bank' | 'savings' | 'vipps' | 'cash'
+/** `owed` is what is owed for outlays, of which there is one, where money never is. */
+export type AccountKind = 'bank' | 'savings' | 'vipps' | 'cash' | 'owed'
+/** Those one can make. */
 export const ACCOUNT_KINDS: readonly AccountKind[] = ['bank', 'savings', 'vipps', 'cash']
 export type Direction = 'income' | 'expense'
 
 export interface Account {
   id: string
+  number: number
   kind: AccountKind
   name: string
   /** What was there as the accounts begin. */
@@ -23,17 +26,19 @@ export interface Account {
 
 export interface Category {
   id: string
+  number: number
   kind: Direction
   name: string
   closed: boolean
 }
 
-export interface OurEvent {
+/** What money is for, such as a summer party or a weekly club. */
+export interface Activity {
   id: string
   name: string
-  day: string
-  income: number
-  expenses: number
+  /** If it is of one. */
+  day: string | null
+  closed: boolean
 }
 
 export interface Books {
@@ -41,12 +46,18 @@ export interface Books {
   prefix: string
   /** The first day of the accounts, and of a year. */
   begins: string
-  /** Whether anything is recorded, so that neither can change. */
+  /** Whether anything is recorded. */
   used: boolean
+  /** Whether neither `prefix` nor `begins` can change, also as there are transactions. */
+  settled: boolean
   today: string
+  /** How many outlays are to be paid. */
+  unpaid: number
+  /** How many transactions of the bank are neither recorded nor set aside. */
+  unrecorded: number
   accounts: Account[]
   categories: Category[]
-  events: OurEvent[]
+  activities: Activity[]
 }
 
 export interface Receipt {
@@ -58,7 +69,7 @@ export interface Receipt {
 
 export interface Line {
   category: string
-  event: string | null
+  activity: string | null
   /** What it does to the result: less than nothing for an expense. */
   amount: number
 }
@@ -68,24 +79,49 @@ export interface Reference {
   number: number
 }
 
+/** A line of an entry as it is posted: debit is more than nothing, and credit less. */
+export interface Posting {
+  account: string | null
+  category: string | null
+  activity: string | null
+  amount: number
+}
+
+export type EntryKind = Direction | 'outlay' | 'payment' | 'transfer' | 'reversal'
+/** Those one records by the form. */
+export type NewKind = Exclude<EntryKind, 'payment' | 'reversal'>
+export const NEW_KINDS: readonly NewKind[] = ['outlay', 'expense', 'income', 'transfer']
+
 export interface Entry {
   id: string
   number: number
-  kind: Direction | 'reversal'
+  kind: EntryKind
   day: string
   description: string
   party: string | null
   noReceipt: string | null
   reason: string | null
-  account: string
-  /** What it does to the account. */
+  /** Where the money was or came; nowhere for an outlay. */
+  account: string | null
+  /** Where it was moved. */
+  to: string | null
+  /** Where an outlay is to be paid back from. */
+  payFrom: string | null
+  /** What came to `to`, or else what it does to the account or to what is owed. */
   total: number
   lines: Line[]
+  postings: Posting[]
   receipts: Receipt[]
   reverses: Reference | null
   reversedBy: Reference | null
   corrects: Reference | null
   correctedBy: Reference | null
+  /** The outlays a payment is of. */
+  settles: Reference[]
+  /** What an outlay is paid by. */
+  paidBy: (Reference & { day: string; account: string }) | null
+  /** The transactions of the bank that it records. */
+  bankLines: string[]
   recordedBy: string
   recordedAt: string
 }
@@ -137,32 +173,40 @@ export function years(books: Books): number[] {
   return Array.from({ length: last - first + 1 }, (_, index) => last - index)
 }
 
-/** `events` by the year each is in, the latest first. */
-export function eventsByYear(books: Books): { year: number; events: OurEvent[] }[] {
-  const byYear = new Map<number, OurEvent[]>()
-  for (const event of books.events) {
-    const year = yearOf(books, event.day)
-    byYear.set(year, [...(byYear.get(year) ?? []), event])
-  }
-  return [...byYear].map(([year, events]) => ({ year, events })).sort((a, b) => b.year - a.year)
+/** Where money can be. */
+export const moneyIn = (books: Books) => books.accounts.filter(({ kind }) => kind !== 'owed')
+
+/** As "1920 Brukskonto". */
+export const numbered = ({ number, name }: { number: number; name: string }) =>
+  `${String(number)} ${name}`
+
+/** The first number from `first` that neither an account nor a category has. */
+export function freeNumber(books: Books, first: number, step = 1): number {
+  const taken = new Set([...books.accounts, ...books.categories].map(({ number }) => number))
+  let number = first
+  while (taken.has(number)) number += step
+  return number
 }
 
 /** What names of things in `books` are, by their ids. */
 export const nameIn = (all: readonly { id: string; name: string }[], id: string | null) =>
   all.find((each) => each.id === id)?.name ?? ''
 
-/** What an entry is of, its categories and then its events, as "Mat, Høstfest", each once. */
-export function aboutLines(books: Books, { lines }: Entry): string {
-  const names = [
-    ...lines.map(({ category }) => nameIn(books.categories, category)),
-    ...lines.map(({ event }) => nameIn(books.events, event)),
-  ]
-  return [...new Set(names.filter(Boolean))].join(', ')
-}
+/** The accounts an entry is of, as "Vipps → Brukskonto": of an outlay, where it is paid from. */
+export const accountsOf = (books: Books, { account, to, payFrom }: Entry) =>
+  [account ?? payFrom, to]
+    .filter((each) => each !== null)
+    .map((each) => nameIn(books.accounts, each))
+    .join(' → ')
 
-/** What has become of an entry, if anything. */
+/** Whether an outlay is to be paid. */
+export const isUnpaid = ({ kind, reversedBy, paidBy }: Entry) =>
+  kind === 'outlay' && !reversedBy && !paidBy
+
+/** What has become of an entry, or else what it is, if that is not plain from its amount. */
 export function stateOf(entry: Entry): string {
-  if (entry.kind === 'reversal') return t.entry.reversal
   if (entry.correctedBy) return t.entry.isCorrected
-  return entry.reversedBy ? t.entry.isReversed : ''
+  if (entry.reversedBy) return t.entry.isReversed
+  if (entry.kind === 'outlay') return entry.paidBy ? t.entry.isPaid : t.entry.isUnpaid
+  return entry.kind === 'income' || entry.kind === 'expense' ? '' : t.entry.kinds[entry.kind]
 }
