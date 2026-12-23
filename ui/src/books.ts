@@ -17,6 +17,8 @@ export interface Account {
   number: number
   kind: AccountKind
   name: string
+  /** That of the bank, of 11 digits. */
+  bankNumber: string | null
   /** What was there as the accounts begin. */
   opening: number
   /** No longer offered for new entries. */

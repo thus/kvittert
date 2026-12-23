@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, useId, useTemplateRef, watch, watchEffect } from 'vue'
 
 import { api } from '../api'
+import { writeBankNumber } from '../bankFile'
 import { freeNumber, loadBooks, moneyIn, numbered, usePath, type Direction } from '../books'
 import ItemDialog, { type Item } from '../components/ItemDialog.vue'
 import LoadFailed from '../components/LoadFailed.vue'
@@ -104,6 +105,8 @@ async function set() {
               {{ t.setting.kinds[account.kind]
               }}<template v-if="account.kind !== 'owed'">
                 · {{ t.setting.openingShort(formatAmount(account.opening)) }}</template
+              ><template v-if="account.bankNumber">
+                · {{ writeBankNumber(account.bankNumber) }}</template
               >
             </p>
           </div>

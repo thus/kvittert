@@ -167,6 +167,45 @@ export function guess(rows: string[][]): Guess {
   return { columns: { day, description, amount, out: NONE, in: NONE }, skip }
 }
 
+/** The 11 digits of a number in a Norwegian bank, as of "1234.56.78903", if `text` is one. */
+export function readBankNumber(text: string): string | undefined {
+  const bare = text.replace(/[\s.]/g, '')
+  const weights = [5, 4, 3, 2, 7, 6, 5, 4, 3, 2, 1]
+  // The last digit tells whether the others are right.
+  return /^\d{11}$/.test(bare) &&
+    weights.reduce((sum, weight, at) => sum + weight * Number(bare[at]), 0) % 11 === 0
+    ? bare
+    : undefined
+}
+export const writeBankNumber = (number: string) =>
+  number.replace(/^(\d{4})(\d{2})(\d{5})$/, '$1.$2.$3')
+
+/** What a file has of its account before the transactions, as that of DNB Bedrift. */
+export function readAccount(
+  rows: string[][],
+  skip: number,
+  lines: BankFileLine[],
+): { number?: string; balance?: { day: string; amount: number } } {
+  const below = (name: RegExp): string => {
+    for (const [index, row] of rows.slice(0, Math.max(0, skip - 1)).entries()) {
+      const at = row.findIndex((cell) => name.test(cell.toLowerCase()))
+      if (at !== NONE) return rows[index + 1]?.[at] ?? ''
+    }
+    return ''
+  }
+  const number = readBankNumber(below(/^konto(nummer)?$/))
+  const opening = readAmount(below(/^inngående saldo/))
+  const into = readAmount(below(/^sum inn\b/))
+  const out = readAmount(below(/^sum ut\b/))
+  const day = lines.reduce((last, line) => (line.day > last ? line.day : last), '')
+  const told = { ...(number ? { number } : {}) }
+  if (!day || opening === undefined || into === undefined || out === undefined) return told
+  const moved = into - Math.abs(out)
+  // Only if all that it sums up is read.
+  if (lines.reduce((sum, { amount }) => sum + amount, 0) !== moved) return told
+  return { ...told, balance: { day, amount: opening + moved } }
+}
+
 /** Whether lines can be read by `columns`. */
 export const isWhole = ({ day, description, amount, out, in: into }: Columns) =>
   day !== NONE && description !== NONE && (amount !== NONE || (out !== NONE && into !== NONE))

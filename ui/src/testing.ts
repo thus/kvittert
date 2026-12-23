@@ -1,6 +1,7 @@
 // What tests of the accounts are of.
 import type { Books, Entry } from './books'
 
+export const bank = account('bank', 1920, 'bank', 'Brukskonto')
 export const books: Books = {
   prefix: 'FAU',
   begins: '2026-08-01',
@@ -10,7 +11,7 @@ export const books: Books = {
   unpaid: 0,
   unrecorded: 0,
   accounts: [
-    account('bank', 1920, 'bank', 'Brukskonto'),
+    bank,
     account('vipps', 1970, 'vipps', 'Vipps'),
     account('owed', 2910, 'owed', 'Skyldige utlegg'),
   ],
@@ -27,7 +28,7 @@ function account(
   kind: Books['accounts'][number]['kind'],
   name: string,
 ) {
-  return { id, number, kind, name, opening: 0, closed: false, balance: 0 }
+  return { id, number, kind, name, bankNumber: null, opening: 0, closed: false, balance: 0 }
 }
 
 /** An entry of `kind`, of `total` on the account, for food or sales. */

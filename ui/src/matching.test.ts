@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 
 import { numbersIn, suggest, type BankLine } from './matching'
-import { books, entry } from './testing'
+import { bank, books, entry } from './testing'
 
 const line = (id: string, amount: number, description = 'Overføring', day = '2026-10-12') =>
   ({
@@ -20,7 +20,9 @@ const told = (...of: Parameters<typeof suggest>) =>
       id,
       'is' in found
         ? `is ${String(found.is.number)}`
-        : `pays ${found.pays.map(({ number }) => number).join(' ')}`,
+        : 'moves' in found
+          ? `moves ${found.moves.id}`
+          : `pays ${found.pays.map(({ number }) => number).join(' ')}`,
     ]),
   )
 
@@ -79,6 +81,36 @@ it('knows a payment by the name of who is paid', () => {
     { ...entry(6, 'expense', -100), party: 'Jonas Strand', day: '2026-10-12' },
   ]
   expect(told(books, [line('a', -100, 'Marte Lunde')], recorded)).toEqual({ a: 'is 5' })
+})
+
+it('knows money that is moved between accounts by their numbers', () => {
+  const savings = { ...bank, id: 'savings', number: 1930, bankNumber: '12345678903' }
+  const own = { ...books, accounts: [{ ...bank, bankNumber: '12345678911' }, savings] }
+  const lines = [
+    line('a', 500, 'Fra 1234.56.78903'),
+    line('b', 500, 'Fra 1234.56.78938'),
+    line('c', -5, 'Gebyr 1234.56.78911'),
+  ]
+  expect(told(own, lines, [])).toEqual({ a: 'moves savings' })
+  const posting = (account: string, amount: number) => ({
+    account,
+    category: null,
+    activity: null,
+    amount,
+  })
+  const moved = {
+    ...entry(1, 'income', 500),
+    kind: 'transfer' as const,
+    postings: [posting('bank', 500), posting('savings', -500)],
+  }
+  // Once it is recorded from the one, it is there for the other.
+  expect(told(own, lines.slice(0, 1), [moved])).toEqual({ a: 'is 1' })
+  const from = { ...line('d', -500, 'Til 12345678911'), account: 'savings' }
+  expect(told(own, [from], [moved])).toEqual({ d: 'is 1' })
+  // Something else of as much is not it.
+  expect(told(own, lines.slice(0, 1), [entry(2, 'income', 500)])).toEqual({ a: 'moves savings' })
+  const closed = { ...own, accounts: [bank, { ...savings, closed: true }] }
+  expect(told(closed, lines.slice(0, 1), [])).toEqual({})
 })
 
 it('knows an outlay by the ID it had before it was corrected', () => {

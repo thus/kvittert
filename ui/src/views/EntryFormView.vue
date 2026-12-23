@@ -18,7 +18,7 @@ import {
 import LoadFailed from '../components/LoadFailed.vue'
 import ReceiptField from '../components/ReceiptField.vue'
 import { followFocus } from '../focus'
-import type { BankLine } from '../matching'
+import { otherAccount, type BankLine } from '../matching'
 import { formatAmount, parseAmount, writeAmount } from '../money'
 import { noteRecorded } from '../recorded'
 import { useOrganization } from '../session'
@@ -122,7 +122,10 @@ watch(
     const bank = line.value
     const open = moneyIn(books.value).filter(({ closed }) => !closed)
     const kinds = kindsFor(bank)
-    const kind = NEW_KINDS.find((each) => each === (from?.kind ?? asked('kind')))
+    const other = bank ? otherAccount(books.value, bank)?.id : undefined
+    const kind = NEW_KINDS.find(
+      (each) => each === (from?.kind ?? (other ? 'transfer' : asked('kind'))),
+    )
     const amount = bank ? writeAmount(Math.abs(bank.amount)) : ''
     draft.value = {
       kind: kind && kinds.includes(kind) ? kind : (kinds[0] ?? 'expense'),
@@ -187,10 +190,11 @@ function toTransfer(now: Draft) {
   const [only, ...rest] = others
   if (only && rest.length === 0) now.arrived = only.amount
   else if (sumOf(others) > 0) now.arrived = writeAmount(sumOf(others))
+  const other = (books.value && line.value && otherAccount(books.value, line.value)?.id) ?? ''
   if (line.value && line.value.amount > 0) {
     now.to = line.value.account
-    now.account = ''
-  }
+    now.account = other
+  } else if (other) now.to = other
 }
 function fromTransfer(now: Draft) {
   ;[now.parts, others] = [others, now.parts]

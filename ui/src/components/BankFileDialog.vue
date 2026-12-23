@@ -8,10 +8,12 @@ import {
   isExcel,
   lineOf,
   NONE,
+  readAccount,
   readLines,
   readRows,
   type Columns,
   type Guess,
+  writeBankNumber,
 } from '../bankFile'
 import { numbered, usePath, type Account, type Books } from '../books'
 import { formatAmount } from '../money'
@@ -45,6 +47,8 @@ void run(async () => {
   if (excel.value) return
   rows.value = readRows(decode(bytes))
   guessed.value = guess(rows.value)
+  const { number } = told.value
+  account.value = accounts.find((each) => number && each.bankNumber === number)?.id ?? account.value
   await nextTick()
   accountField.value?.focus()
 })
@@ -54,6 +58,11 @@ const COLUMNS: readonly (keyof Columns)[] = ['day', 'description', 'amount', 'ou
 const read = computed(() =>
   rows.value && guessed.value ? readLines(rows.value, guessed.value) : { lines: [], unread: [] },
 )
+/** What the file has of its account. */
+const told = computed(() =>
+  rows.value && guessed.value ? readAccount(rows.value, guessed.value.skip, read.value.lines) : {},
+)
+const chosen = computed(() => accounts.find((each) => each.id === account.value))
 /** What each column is called, by the row above the first transaction. */
 const names = computed(() => {
   const width = Math.max(0, ...(rows.value ?? []).slice(0, 50).map((row) => row.length))
@@ -80,15 +89,21 @@ async function add() {
   missing.value = !account.value
   if (missing.value) accountField.value?.focus()
   if (missing.value || read.value.lines.length === 0) return
-  let told: (() => string) | undefined
+  let say: (() => string) | undefined
   const ok = await run(async () => {
     const { added, known, early, later } = await api.post<
       Record<'added' | 'known' | 'early' | 'later', number>
-    >(path, { account: account.value, file: lineOf(file.name, 200), lines: read.value.lines })
-    told = () => t.banking.added(added, known, early, later)
+    >(path, {
+      account: account.value,
+      file: lineOf(file.name, 200),
+      lines: read.value.lines,
+      number: told.value.number ?? null,
+      balance: told.value.balance ?? null,
+    })
+    say = () => t.banking.added(added, known, early, later)
   })
-  if (ok && told) {
-    emit('added', told)
+  if (ok && say) {
+    emit('added', say)
     close()
   }
 }
@@ -108,7 +123,11 @@ async function add() {
             ref="accountField"
             v-model="account"
             :aria-invalid="missing && !account"
-            :aria-describedby="missing && !account ? `${id}-account-error` : undefined"
+            :aria-describedby="
+              [missing && !account && `${id}-account-error`, told.number && `${id}-account-hint`]
+                .filter(Boolean)
+                .join(' ') || undefined
+            "
           >
             <option value="" disabled>{{ t.entry.choose }}</option>
             <option v-for="each in accounts" :key="each.id" :value="each.id">
@@ -117,6 +136,14 @@ async function add() {
           </select>
           <p v-if="missing && !account" :id="`${id}-account-error`" class="field-error small">
             {{ t.entry.wrong.account }}
+          </p>
+          <p v-if="told.number" :id="`${id}-account-hint`" class="hint">
+            {{ t.banking.fileOf(writeBankNumber(told.number)) }}
+            {{
+              chosen && !chosen.bankNumber && ['bank', 'savings'].includes(chosen.kind)
+                ? t.banking.remembers
+                : ''
+            }}
           </p>
         </div>
         <fieldset>

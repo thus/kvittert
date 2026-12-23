@@ -1,5 +1,5 @@
 // Guesses what records each transaction of the bank, for the treasurer to confirm.
-import { isUnpaid, type Books, type Entry, type Reference } from './books'
+import { isUnpaid, type Account, type Books, type Entry, type Reference } from './books'
 
 /** As the server tells it (server/src/api/bank.rs). */
 export interface BankLine {
@@ -12,7 +12,8 @@ export interface BankLine {
   skipped: boolean
 }
 
-export type Suggestion = { pays: Entry[] } | { is: Entry }
+/** What a line may be: payment of outlays, an entry there is, or money moved to or from `moves`. */
+export type Suggestion = { pays: Entry[] } | { is: Entry } | { moves: Account }
 
 /** How long after the bank, or before, one may have recorded it. */
 const DAYS = 7
@@ -49,6 +50,16 @@ function isTo({ party }: Entry, text: string): boolean {
   const name = wordsOf(party ?? '')
   const words = new Set(wordsOf(text))
   return name.length > 0 && name.every((word) => words.has(word))
+}
+
+/** The other account of the organization that `line` has the number of, if money can be moved there. */
+export function otherAccount(books: Books, line: BankLine): Account | undefined {
+  const numbers = line.description.match(/(?<!\d)\d{4}[. ]?\d{2}[. ]?\d{5}(?!\d)/g) ?? []
+  const digits = new Set(numbers.map((number) => number.replace(/\D/g, '')))
+  return books.accounts.find(
+    ({ id, bankNumber, closed }) =>
+      id !== line.account && !closed && bankNumber !== null && digits.has(bankNumber),
+  )
 }
 
 /** What `lines` that are not recorded may be, by their ids. Nothing is suggested for two of them. */
@@ -97,6 +108,17 @@ export function suggest(
     const total = outlays.reduce((sum, outlay) => sum + outlay.total, 0)
     if (outlays.length > 0 && total === line.amount) pay(line, outlays)
     else link(line, ({ settles }) => settles.some(({ number }) => named.has(number)))
+  }
+  // Then what is between accounts, of which the other may have been recorded from.
+  for (const { line } of open) {
+    const other = found.has(line.id) ? undefined : otherAccount(books, line)
+    if (!other) continue
+    link(
+      line,
+      ({ kind, postings }) =>
+        kind === 'transfer' && postings.some(({ account }) => account === other.id),
+    )
+    if (!found.has(line.id)) found.set(line.id, { moves: other })
   }
   // Then by name, which may be all that the bank tells of a payment.
   for (const { line, named } of open) {

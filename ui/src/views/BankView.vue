@@ -3,11 +3,13 @@ import { computed, ref, useId, useTemplateRef, watchEffect } from 'vue'
 
 import { api } from '../api'
 import { idOf, loadBooks, moneyIn, nameIn, usePath, type Entry } from '../books'
+import BankBalance from '../components/BankBalance.vue'
 import BankFileDialog from '../components/BankFileDialog.vue'
 import LoadFailed from '../components/LoadFailed.vue'
 import { followFocus } from '../focus'
 import { suggest, type BankLine, type Suggestion } from '../matching'
 import { formatAmount } from '../money'
+import { latestBalance, reconcile, type Balance } from '../reconcile'
 import { takeRecorded } from '../recorded'
 import { useOrganization } from '../session'
 import { errorText, formatDay, formatMoment, t } from '../text'
@@ -24,6 +26,7 @@ interface Bank {
     used: boolean
     importedBy: string
     importedAt: string
+    balance: Balance | null
   }[]
 }
 const treasurer = useOrganization()?.treasurer === true
@@ -53,6 +56,14 @@ watchEffect(() => {
 const accounts = computed(() =>
   (books.value ? moneyIn(books.value) : []).filter(({ closed }) => !closed),
 )
+/** Each account that the bank has told the balance of, and how it is with the accounts. */
+const balances = computed(() => {
+  const now = loaded.value
+  return (books.value ? moneyIn(books.value) : []).flatMap((account) => {
+    const balance = now && latestBalance(now.imports, account.id)
+    return balance ? [{ account, found: reconcile(account, balance, now.lines, now.entries) }] : []
+  })
+})
 const all = ref(false)
 const isOpen = ({ entry, skipped }: BankLine) => !entry && !skipped
 const open = computed(() => (loaded.value?.lines ?? []).filter(isOpen))
@@ -70,6 +81,7 @@ function saying(found: Suggestion): string {
   const now = books.value
   if (!now) return ''
   if ('is' in found) return t.banking.is(idOf(now, found.is), found.is.description)
+  if ('moves' in found) return t.banking.moves(found.moves.name)
   const parties = [...new Set(found.pays.map(({ party }) => party ?? ''))].filter(Boolean)
   return `${t.banking.pays(found.pays.map((each) => idOf(now, each)).join(', '))} (${parties.join(', ')})`
 }
@@ -78,6 +90,7 @@ function confirmed(found: Suggestion): string {
   const now = books.value
   if (!now) return ''
   if ('is' in found) return t.banking.linked(idOf(now, found.is))
+  if ('moves' in found) return t.banking.moved
   return t.banking.paid(found.pays.map((each) => idOf(now, each)).join(', '))
 }
 /** What is said of each, with its suggestion. */
@@ -105,24 +118,45 @@ const reloadAll = () => Promise.all([reloadBooks(), reload()])
 async function change(action: () => Promise<unknown>, done?: () => string) {
   told.value = undefined
   const ok = await run(async () => {
-    await action()
+    // Nothing else is done until one sees what came of it.
+    await action().finally(reloadAll)
   })
-  await reloadAll()
   if (ok) told.value = done
   // The button that was pressed is gone with its line.
   if (document.activeElement === document.body) tabs.value?.focus()
 }
 
-/** The payment of each line, so that it is made once however often one asks. */
-const payments = new Map<string, string>()
+/** What is recorded of each line, so that it is once however often one asks. */
+const makes = new Map<string, string>()
 const confirm = (line: BankLine, found: Suggestion) =>
   change(
     () => {
       if ('is' in found) {
         return api.put(`${path}/bank/${line.id}`, { entry: found.is.id, skipped: false })
       }
-      const made = payments.get(line.id) ?? crypto.randomUUID()
-      payments.set(line.id, made)
+      const made = makes.get(line.id) ?? crypto.randomUUID()
+      makes.set(line.id, made)
+      if ('moves' in found) {
+        const [from, to] =
+          line.amount > 0 ? [found.moves.id, line.account] : [line.account, found.moves.id]
+        const name = (id: string) => nameIn(books.value?.accounts ?? [], id)
+        return api.post(`${path}/entries`, {
+          id: made,
+          kind: 'transfer',
+          day: line.day,
+          description: t.entry.transferText(name(from), name(to)),
+          party: null,
+          noReceipt: '',
+          account: from,
+          to,
+          amount: Math.abs(line.amount),
+          lines: [],
+          receipts: [],
+          corrects: null,
+          bankLine: line.id,
+          unlessThere: true,
+        })
+      }
       return api.post(`${path}/payments`, {
         id: made,
         day: line.day,
@@ -273,6 +307,16 @@ async function added(say: () => string) {
         {{ t.banking.more(ofChoice.length - shown.length) }}
       </button>
     </template>
+    <section v-if="balances.length > 0" class="stack tight" :aria-labelledby="`${id}-balances`">
+      <h2 :id="`${id}-balances`">{{ t.balance.title }}</h2>
+      <BankBalance
+        v-for="{ account, found } in balances"
+        :key="account.id"
+        :books="books"
+        :account="account"
+        :found="found"
+      />
+    </section>
     <section v-if="loaded.imports.length > 0" class="stack tight" :aria-labelledby="`${id}-files`">
       <h2 :id="`${id}-files`">{{ t.banking.files }}</h2>
       <ul class="list">

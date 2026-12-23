@@ -13,6 +13,7 @@ import {
   type Category,
   type Direction,
 } from '../books'
+import { writeBankNumber } from '../bankFile'
 import { parseAmount, writeAmount } from '../money'
 import { errorText, formatDay, t } from '../text'
 import { useDialog } from '../useDialog'
@@ -37,12 +38,15 @@ const { hold, closed, close } = useDialog(busy, () => {
 })
 const nameField = useTemplateRef<HTMLInputElement>('nameField')
 const openingField = useTemplateRef<HTMLInputElement>('openingField')
+const bankNumberField = useTemplateRef<HTMLInputElement>('bankNumberField')
 const numberField = useTemplateRef<HTMLInputElement>('numberField')
 
 const account = what.of === 'accounts' ? what.item : undefined
 const name = ref(what.item?.name ?? '')
 const kind = ref(account?.kind ?? 'bank')
 const owed = account?.kind === 'owed'
+const bankNumber = ref(account?.bankNumber ? writeBankNumber(account.bankNumber) : '')
+const inBank = computed(() => kind.value === 'bank' || kind.value === 'savings')
 /** Where the numbers of each begin. */
 const FIRST: Record<AccountKind | Direction, number> = {
   bank: 1920,
@@ -86,9 +90,17 @@ const NAME = ['required', 'too_long', 'name_taken']
 const code = computed(() => (error.value instanceof ApiError ? error.value.code : ''))
 const wrongName = computed(() => NAME.includes(code.value))
 const wrongNumber = computed(() => ['number_taken', 'not_a_number'].includes(code.value))
+const wrongBankNumber = computed(() =>
+  ['not_a_bank_number', 'bank_number_taken'].includes(code.value),
+)
 const wrongOpening = computed(() => code.value === 'not_an_amount')
 const elsewhere = computed(
-  () => error.value !== undefined && !wrongName.value && !wrongOpening.value && !wrongNumber.value,
+  () =>
+    error.value !== undefined &&
+    !wrongName.value &&
+    !wrongOpening.value &&
+    !wrongNumber.value &&
+    !wrongBankNumber.value,
 )
 
 function body(): object {
@@ -99,7 +111,14 @@ function body(): object {
   if (what.of === 'categories') return { ...numbered, name: name.value, kind: what.kind, closed }
   const amount = parseAmount(opening.value)
   if (amount === undefined) throw new ApiError(422, 'not_an_amount')
-  return { ...numbered, name: name.value, kind: kind.value, opening: amount, closed }
+  return {
+    ...numbered,
+    name: name.value,
+    kind: kind.value,
+    bankNumber: bankNumber.value,
+    opening: amount,
+    closed,
+  }
 }
 
 async function save() {
@@ -117,6 +136,7 @@ async function save() {
   if (wrongName.value) nameField.value?.focus()
   else if (wrongOpening.value) openingField.value?.focus()
   else if (wrongNumber.value) numberField.value?.focus()
+  else if (wrongBankNumber.value) bankNumberField.value?.focus()
 }
 </script>
 
@@ -165,6 +185,26 @@ async function save() {
         />
         <p :id="`${id}-number-hint`" :class="wrongNumber ? 'field-error small' : 'hint'">
           {{ wrongNumber ? `${errorText(error)} ` : '' }}{{ numberHint }}
+        </p>
+      </div>
+      <div v-if="what.of === 'accounts' && inBank" class="field">
+        <label :for="`${id}-bank-number`"
+          >{{ t.setting.bankNumber }}
+          <span class="quiet optional">({{ t.entry.optional }})</span></label
+        >
+        <input
+          :id="`${id}-bank-number`"
+          ref="bankNumberField"
+          v-model="bankNumber"
+          type="text"
+          inputmode="numeric"
+          autocomplete="off"
+          maxlength="20"
+          :aria-invalid="wrongBankNumber"
+          :aria-describedby="`${id}-bank-number-hint`"
+        />
+        <p :id="`${id}-bank-number-hint`" :class="wrongBankNumber ? 'field-error small' : 'hint'">
+          {{ wrongBankNumber ? errorText(error) : t.setting.bankNumberHint }}
         </p>
       </div>
       <div v-if="what.of === 'accounts' && books && !owed" class="field">

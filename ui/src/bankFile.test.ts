@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest'
 
-import { decode, guess, isExcel, NONE, readAmount, readDay, readLines, readRows } from './bankFile'
+import {
+  decode,
+  guess,
+  isExcel,
+  NONE,
+  readAccount,
+  readAmount,
+  readBankNumber,
+  readDay,
+  readLines,
+  readRows,
+} from './bankFile'
 
 const read = (text: string) => {
   const rows = readRows(text)
@@ -25,13 +36,22 @@ describe('a file from the bank', () => {
 
   it('is read as DNB Bedrift writes it, after what is of the account', () => {
     const text = `"Konto";"Kontonavn"\r
-"1234.56.78901";"FAU Solbakken skole"\r
+"1234.56.78903";"FAU Solbakken skole"\r
 "Inngående saldo";"Sum inn på konto";"Sum ut av konto";"Disponibelt beløp"\r
 "1.000,00";"3.400,00";"-1.250,50";"3.149,50"\r
 "Bokført dato";"Forklarende tekst";"Status";"Transaksjonstype";"Rentedato";"Ut";"Inn";"Arkivref.";"Referanse"\r
 "11.11.2026";"Fra 1234.56.78902";"B";"Kontoregulering";"12.11.2026";"";"3.400,00";"100000001";"2000001"\r
 "03.11.2026";"Marte Lunde";"B";"Overføring innland";"03.11.2026";"-1.250,50";"";"100000002";""\r\n`
     const bytes = Uint8Array.from(text, (char) => char.charCodeAt(0))
+    const rows = readRows(decode(bytes.buffer))
+    const { skip } = guess(rows)
+    const { lines } = read(decode(bytes.buffer))
+    expect(readAccount(rows, skip, lines)).toEqual({
+      number: '12345678903',
+      balance: { day: '2026-11-11', amount: 314_950 },
+    })
+    // There is no balance to trust where some of it is not read.
+    expect(readAccount(rows, skip, lines.slice(1))).toEqual({ number: '12345678903' })
     expect(read(decode(bytes.buffer))).toEqual({
       lines: [
         { day: '2026-11-11', description: 'Fra 1234.56.78902', amount: 340_000 },
@@ -69,6 +89,12 @@ Sum;;;-75,00;`
     expect(amounts('Dato;Tekst;Beløp ut (kr);Beløp inn (kr)\n9.10.26;A;75,00;')).toEqual([-7_500])
     // What was taken back is not what came in.
     expect(amounts('Dato;Tekst;Ut;Inn\n9.10.26;A;;-20,00')).toEqual([-2_000])
+  })
+
+  it('tells a number of the bank from one that is mistyped', () => {
+    expect(readBankNumber('1234 56 78903')).toBe('12345678903')
+    expect(readBankNumber('1234.56.78930')).toBeUndefined()
+    expect(readBankNumber('')).toBeUndefined()
   })
 
   it('has no transactions if it is something else', () => {
