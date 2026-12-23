@@ -263,6 +263,88 @@ test('has the accounts of the year', async ({ page }) => {
   expect(text).toContain(`${ids.get(pizza) ?? ''};2026-11-06;${pizza};Marte Lunde;4010 Mat`)
 })
 
+/** A number that is right by its last digit, and another in each run. */
+function bankNumber(nth: number): string {
+  for (let number = 10_000_000_000 + ((Date.now() * 100 + nth * 20) % 80_000_000_000); ; number++) {
+    const digits = String(number)
+    const weights = [5, 4, 3, 2, 7, 6, 5, 4, 3, 2, 1]
+    const sum = weights.reduce((sum, weight, at) => sum + weight * Number(digits[at]), 0)
+    if (sum % 11 === 0) return digits
+  }
+}
+
+test('checks the balance against the bank, and knows its own accounts', async ({ page }) => {
+  const [number, savingsNumber] = [bankNumber(1), bankNumber(2)]
+  await goTo(page, 'Oppsett')
+  await page.getByRole('button', { name: 'Ny konto' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Type').selectOption({ label: 'Sparekonto' })
+  await dialog.getByLabel('Navn').fill(`Buffer ${run}`)
+  await dialog.getByLabel('Kontonummer').fill('12345678901')
+  await dialog.getByRole('button', { name: 'Lagre' }).click()
+  await expect(dialog.getByLabel('Kontonummer')).toBeFocused()
+  await expect(dialog.getByText('Kontonummeret er ikke riktig.')).toBeVisible()
+  await expectSound(page)
+  await dialog.getByLabel('Kontonummer').fill(savingsNumber)
+  await dialog.getByRole('button', { name: 'Lagre' }).click()
+  await expect(dialog).toHaveCount(0)
+
+  // As DNB Bedrift writes it.
+  const file = {
+    name: `dnb ${run}.txt`,
+    mimeType: 'text/plain',
+    buffer: Buffer.from(
+      [
+        '"Konto";"Kontonavn"',
+        `"${number}";"FAU"`,
+        '"Inngående saldo";"Sum inn på konto";"Sum ut av konto";"Disponibelt beløp"',
+        '"7.125,50";"500,00";"0,00";"7.625,50"',
+        '"Bokført dato";"Forklarende tekst";"Status";"Transaksjonstype";"Rentedato";"Ut";"Inn"',
+        `"20.11.2026";"Fra ${savingsNumber}";"B";"Kontoregulering";"20.11.2026";"";"500,00"`,
+      ].join('\r\n'),
+      'latin1',
+    ),
+  }
+  await goTo(page, 'Bank')
+  await page.locator('input[type=file]').setInputFiles(file)
+  await pick(dialog.getByLabel('Hvilken konto er filen fra?'), bank)
+  await expect(dialog.getByText('Appen husker kontonummeret')).toBeVisible()
+  await expectSound(page)
+  await dialog.getByRole('button', { name: 'Legg inn' }).click()
+  await expect(page.getByText('1 ny transaksjon er lagt inn.')).toBeVisible()
+  const balance = page.getByRole('article').filter({ hasText: bank })
+  await expect(balance).toContainText('Stemmer ikke ennå')
+  await expect(balance.getByRole('row', { name: /ikke ført \(1\)/ })).toContainText('500,00')
+  await expect(balance.getByRole('row', { name: /^I banken/ })).toContainText(shown('7 625,50'))
+  await expect(balance.getByRole('row', { name: /^Uforklart/ })).toHaveCount(0)
+  await expectSound(page)
+
+  await row(page, `Fra ${savingsNumber}`)
+    .getByRole('button', { name: `Stemmer: Overføring mellom egne kontoer: Buffer ${run}` })
+    .click()
+  await expect(page.getByText('Overføringen er ført.')).toBeVisible()
+  await expect(balance.getByRole('row', { name: /^I regnskapet/ })).toContainText(shown('7 624,50'))
+  // What was set aside is all that is left.
+  await page.getByRole('button', { name: /^Alle/ }).click()
+  const wrong = row(page, `Feilføring ${run}`)
+  await wrong.getByRole('button', { name: /^Ta fram igjen/ }).click()
+  await wrong.getByRole('link', { name: /^Før/ }).click()
+  await pick(page.getByLabel('Kategori'), 'Kiosk')
+  await page.getByRole('button', { name: 'Før bilaget' }).click()
+  await expect(balance.getByText('Stemmer', { exact: true })).toBeVisible()
+  await expectSound(page)
+
+  // The account is now known by its number, and is no other.
+  await page.locator('input[type=file]').setInputFiles(file)
+  await expect(
+    dialog.getByLabel('Hvilken konto er filen fra?').locator('option:checked'),
+  ).toContainText(bank)
+  await pick(dialog.getByLabel('Hvilken konto er filen fra?'), `Buffer ${run}`)
+  await dialog.getByRole('button', { name: 'Legg inn' }).click()
+  await expect(dialog.getByRole('alert')).toContainText('Filen er fra en annen konto.')
+  await dialog.getByRole('button', { name: 'Avbryt' }).click()
+})
+
 test('lets who may only look see it all', async ({ page, browser }) => {
   const link = await invite(page, `Revisor ${run}`, [])
   const viewer = await elsewhere(browser)
@@ -270,6 +352,7 @@ test('lets who may only look see it all', async ({ page, browser }) => {
   await viewer.getByRole('link', { name: 'Logg inn med organisasjonskonto' }).click()
   await fillSignIn(viewer, 'vera')
   await goTo(viewer, 'Bank')
+  await expect(viewer.getByRole('article').filter({ hasText: bank })).toBeVisible()
   await expect(viewer.getByRole('button', { name: 'Last opp fra banken' })).toHaveCount(0)
   await expect(viewer.getByRole('button', { name: /^Legg til side|^Stemmer/ })).toHaveCount(0)
   await goTo(viewer, 'Utlegg')

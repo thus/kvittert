@@ -82,13 +82,18 @@ async function keepBooks(organization: string, cookie: string): Promise<void> {
     if (!response.ok) throw new Error(`${route}: ${String(response.status)} ${text}`)
     return (JSON.parse(text) as { id: string }).id
   }
-  const account = (number: number, kind: string, name: string, opening: number) =>
-    post('accounts', { number, kind, name, opening })
+  const account = (
+    number: number,
+    kind: string,
+    name: string,
+    opening: number,
+    bankNumber: string | null = null,
+  ) => post('accounts', { number, kind, name, opening, bankNumber })
   const category = (number: number, kind: string, name: string) =>
     post('categories', { number, kind, name })
   const activity = (name: string, day: string | null) => post('activities', { name, day })
-  const bank = await account(1920, 'bank', 'Brukskonto', 1_845_250)
-  await account(1930, 'savings', 'Sparekonto', 2_500_000)
+  const bank = await account(1920, 'bank', 'Brukskonto', 1_845_250, '12345678903')
+  await account(1930, 'savings', 'Sparekonto', 2_500_000, '12345678911')
   const vipps = await account(1970, 'vipps', 'Vipps', 0)
   const kiosk = await category(3010, 'income', 'Kiosk')
   const raffle = await category(3020, 'income', 'Loddsalg')
