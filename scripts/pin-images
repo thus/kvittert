@@ -1,0 +1,175 @@
+#!/usr/bin/env bash
+# Keeps the images that are pinned by tag and digest, as name:tag@sha256:…,
+# up to date:
+#
+#   scripts/pin-images                     tells what would change
+#   scripts/pin-images --write             changes it
+#   scripts/pin-images --update [--write]  also to newer versions, as below
+#   scripts/pin-images --release           --update --write, and fails if
+#                                          anything changed, to be committed
+#
+# scripts/publish and scripts/deploy run it with --release first: the images
+# of others change only by it.
+#
+# Without --update, only the digests change, to what each tag is in its
+# registry now. With it, a tag goes to the newest version of its line, with
+# the same suffix (as -alpine): the same major version for Caddy, Dex,
+# PostgreSQL (whose data a new major version cannot read) and Node.js (as
+# long as that is supported); the same major and minor version for the
+# others, which only takes their fixes. Playwright is left at its version,
+# which is to be that of ui/package.json. What is pinned by a digest alone,
+# as the build of Dex in compose.yaml, is left as it is.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+write=false
+update=false
+release=false
+for arg in "$@"; do
+    case $arg in
+    --write) write=true ;;
+    --update) update=true ;;
+    --release) release=true update=true write=true ;;
+    *)
+        echo "usage: $0 [--update] [--write] | --release" >&2
+        exit 2
+        ;;
+    esac
+done
+
+files=(Dockerfile compose.yaml compose.test.yaml deploy/server/compose.yaml
+    deploy/server/up scripts/publish scripts/cosign-key scripts/server-test scripts/check)
+pinned='[a-z0-9][a-z0-9._/-]*:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}'
+
+# The lines that follow a major version.
+by_major='^(caddy|ghcr\.io/dexidp/dex|postgres|node)$'
+# Those left at their version.
+kept='^mcr\.microsoft\.com/playwright$'
+
+# The registry and repository of an image's name.
+registry() {
+    local first=${1%%/*}
+    if [[ $1 == */* && ($first == *.* || $first == *:* || $first == localhost) ]]; then
+        printf '%s %s\n' "$first" "${1#*/}"
+    elif [[ $1 == */* ]]; then
+        printf 'registry-1.docker.io %s\n' "$1"
+    else
+        printf 'registry-1.docker.io library/%s\n' "$1"
+    fi
+}
+
+# Asks the registry $host for $1 of $repo, as curl with the options $2...,
+# with an anonymous token if it wants one, which is kept for the next. The
+# headers of the answer are in $headers.
+token=
+request() {
+    local url="https://$host/v2/$repo/$1" challenge realm service out
+    for _ in 1 2; do
+        out=$(curl -sS -D "$headers" ${token:+-H "Authorization: Bearer $token"} "${@:2}" "$url") || return 1
+        if grep -qi '^HTTP/[0-9.]* 401' "$headers"; then
+            challenge=$(grep -i '^www-authenticate:' "$headers" | tr -d '\r')
+            realm=$(sed -n 's/.*realm="\([^"]*\)".*/\1/p' <<<"$challenge")
+            service=$(sed -n 's/.*service="\([^"]*\)".*/\1/p' <<<"$challenge")
+            token=$(curl -sSf -G "$realm" --data-urlencode "service=$service" \
+                --data-urlencode "scope=repository:$repo:pull" | sed -n 's/.*"token" *: *"\([^"]*\)".*/\1/p')
+            [[ -n $token ]] || return 1
+            continue
+        fi
+        grep -qi '^HTTP/[0-9.]* 200' "$headers" || return 1
+        printf '%s' "$out"
+        return
+    done
+    return 1
+}
+
+# The tags of $repo, one a line; at Docker Hub, those that begin with $1,
+# by its own API, as its registry lists them all, a hundred at a time.
+tags() {
+    local path="tags/list?n=1000" body next url
+    if [[ $host == registry-1.docker.io ]]; then
+        url="https://hub.docker.com/v2/namespaces/${repo%%/*}/repositories/${repo#*/}/tags?page_size=100&name=$1"
+        while [[ -n $url ]]; do
+            body=$(curl -sSf "$url") || return 1
+            grep -o '"name" *: *"[^"]*"' <<<"$body" | sed 's/.*"\([^"]*\)"$/\1/'
+            url=$(grep -o '"next" *: *"[^"]*"' <<<"$body" | sed 's/.*"\([^"]*\)"$/\1/' || true)
+        done
+        return
+    fi
+    while [[ -n $path ]]; do
+        body=$(request "$path") || return 1
+        grep -o '"tags" *: *\[[^]]*\]' <<<"$body" | grep -o '"[^"]*"' | tr -d '"' | tail -n +2
+        next=$(grep -i '^link:' "$headers" | sed -n 's/.*<\([^>]*\)>.*rel="next".*/\1/p' | tr -d '\r')
+        path=${next#*/v2/"$repo"/}
+    done
+}
+
+# The digest of what the tag $1 of $repo is: a HEAD request, which Docker
+# Hub does not count as a pull.
+digest() {
+    request "manifests/$1" -I \
+        -H 'Accept: application/vnd.oci.image.index.v1+json' \
+        -H 'Accept: application/vnd.docker.distribution.manifest.list.v2+json' \
+        -H 'Accept: application/vnd.oci.image.manifest.v1+json' \
+        -H 'Accept: application/vnd.docker.distribution.manifest.v2+json' >/dev/null || return 1
+    grep -i '^docker-content-digest:' "$headers" | tr -d '\r' | cut -d' ' -f2
+}
+
+# The newest tag of the line of $1:$2, which may be $2 itself.
+newest() {
+    local name=$1 tag=$2 prefix numbers suffix keep pattern
+    if [[ $name =~ $kept || ! $tag =~ ^(v?)([0-9]+(\.[0-9]+)*)(-.*)?$ ]]; then
+        printf '%s\n' "$tag"
+        return
+    fi
+    prefix=${BASH_REMATCH[1]} numbers=${BASH_REMATCH[2]} suffix=${BASH_REMATCH[4]}
+    IFS=. read -ra parts <<<"$numbers"
+    # As many numbers as there are, of which these stay.
+    if [[ $name =~ $by_major ]]; then keep=1; else keep=$((${#parts[@]} > 1 ? 2 : 1)); fi
+    ((keep < ${#parts[@]})) || {
+        printf '%s\n' "$tag"
+        return
+    }
+    pattern="^${prefix}$(printf '%s\\.' "${parts[@]:0:keep}")"
+    pattern+=$(printf '%.0s[0-9]+\\.' $(seq $((${#parts[@]} - keep))))
+    pattern="${pattern%\\.}${suffix//./\\.}\$"
+    { printf '%s\n' "$tag" && tags "$prefix${parts[0]}." | grep -E "$pattern"; } | sort -V | tail -n 1
+}
+
+changed=0
+headers=$(mktemp)
+trap 'rm -f "$headers"' EXIT
+while read -r ref; do
+    tagged=${ref%@*}
+    name=${tagged%:*}
+    tag=${tagged##*:}
+    read -r host repo < <(registry "$name")
+    token=
+    if $update; then
+        if ! tag=$(newest "$name" "$tag") || [[ -z $tag ]]; then
+            echo "The tags of $name could not be listed." >&2
+            exit 1
+        fi
+    fi
+    if ! now=$(digest "$tag") || [[ ! $now =~ ^sha256:[0-9a-f]{64}$ ]]; then
+        echo "The digest of $name:$tag could not be looked up." >&2
+        exit 1
+    fi
+    [[ $ref != "$name:$tag@$now" ]] || continue
+    changed=1
+    echo "$ref -> $name:$tag@$now"
+    if $write; then
+        for file in "${files[@]}"; do
+            sed -i "s|$ref|$name:$tag@$now|g" "$file"
+        done
+    fi
+done < <(grep -ohE "$pinned" "${files[@]}" | sort -u)
+
+if ((changed == 0)); then
+    $release || echo "Every image is as up to date as it is to be."
+elif $release; then
+    echo "Newer images are pinned now, as above. Look at \"git diff\", run scripts/check, commit," >&2
+    echo "and go on. Or go on as it was with --skip-image-updates." >&2
+    exit 1
+elif ! $write; then
+    echo "Run $0 with --write to change them."
+fi
