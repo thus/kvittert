@@ -2,7 +2,8 @@
 # The full check: formatting, lints, dependencies, unit, integration and
 # end-to-end tests. Needs Docker. The tests run against the stack of
 # compose.test.yaml, started from nothing and removed in the end, unless
-# KEEP=1, which leaves it running to look into.
+# KEEP=1, which leaves it running to look into. scripts/server-test, which
+# is part of it, has a stack of its own.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 E2E_UID=$(id -u) E2E_GID=$(id -g)
@@ -26,13 +27,14 @@ ui() (
     npm audit --audit-level=high
     cd ..
     ui/node_modules/.bin/prettier --check README.md compose.yaml compose.test.yaml 'docs/*.md' \
-        'deploy/**/*.yaml'
+        'deploy/**/*.md' 'deploy/**/*.yaml'
 )
 
 scripts() {
     docker run --rm -v "$PWD:/mnt:ro" -w /mnt \
         koalaman/shellcheck:v0.12.0@sha256:58f379f5dc85dd049c9795f66706745f7cf9c8638f5149f4a5b87c0d42de4149 \
-        scripts/*
+        scripts/* deploy/server/up deploy/server/update deploy/server/restore deploy/server/dex-user \
+        deploy/server/backup/backup
 }
 
 # Runs functions side by side, and shows the output of each as it is done.
@@ -64,6 +66,8 @@ server_tests() {
 
 end_to_end() { stack run --rm e2e; }
 
+deployment() { scripts/server-test; }
+
 declare -A jobs=()
 logs=$(mktemp -d)
 finish() {
@@ -80,5 +84,5 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 together server ui scripts start
-together server_tests end_to_end
+together server_tests end_to_end deployment
 printf '\nAll good.\n'

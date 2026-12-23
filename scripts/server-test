@@ -1,0 +1,765 @@
+#!/usr/bin/env bash
+# Tests deploy/server and scripts/deploy for real, on this machine, without
+# DNS or Let's Encrypt: deploys the working tree, as a commit, with
+# scripts/deploy to a throwaway server in a container (sshd with this
+# machine's Docker), and checks that:
+#
+# - the first deployment starts nothing, and tells what to fill in;
+# - once that is done, a person signs in through Caddy in a browser, makes
+#   the organization and invites another (ui/scripts/server-check.ts);
+# - only Caddy is reachable from the host, HTTP goes to HTTPS, and the
+#   secrets and backups are closed to others;
+# - other names lead to the same page at the server's own, each with a
+#   certificate, and those that cannot be are refused;
+# - a wrong sign-in provider is told of;
+# - the server connects as a role of its own, which owns its database and
+#   all in it but is no superuser, and reaches nothing else;
+# - with DEX, people added by dex-user sign in with a password at Dex, behind
+#   Caddy, which the server reaches on the network of the two, also with names that
+#   YAML would take otherwise unquoted and passwords that end in a space, on
+#   pages without CSP violations; the link of an invitation lets one of them
+#   in, and who has none is turned away; and DEX is refused beside
+#   OIDC_ISSUER;
+# - there is a backup at once, old ones are deleted, and that there is none
+#   of the last day shows;
+# - deploying again keeps the secrets and the data;
+# - a new image of the server backs the database up first, and the image it
+#   replaces is removed;
+# - a version that does not start is told of, and the one before works again;
+# - a backup is restored, also over what a newer version has added, and one
+#   made as a superuser elsewhere, all of it the server's role's after, with
+#   a link made there to get in by; the superuser never goes into the
+#   server's database; and what is not a backup changes nothing;
+# - new passwords of the database work;
+# - with the image in a private registry, scripts/publish is all it takes for
+#   the server to update itself, with a backup first, once it has the public
+#   key of scripts/cosign-key, and only to images signed with it, which run
+#   by their digest: what is not signed, or with another key, or was
+#   published before what runs, is refused, and what ran goes on, unless
+#   going back is what is wanted; a credential store that cosign cannot
+#   reach is told of; but not while something
+#   else is being done or the application is stopped; and that a version that
+#   does not start is told of each time, until one goes back to another; and
+#   that Dex not running is told of too.
+#
+# The stack is the project ledger-server-test, at https://ledger.test
+# on its own network, with Caddy's own certificates (local_certs), Dex with
+# the people of deploy/test/dex.yaml as the organization's provider, and
+# Caddy on random ports of loopback. scripts/deploy gets its ssh options as
+# arguments, with a key whose path has a space. Everything is removed after, images
+# included, unless KEEP=1.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+PROJECT=ledger-server-test
+TARGET=ledger-server-test-target
+# Not that of a server that may run here.
+IMAGE=ledger:server-test
+REGISTRY=ledger-server-test-registry
+REGISTRY_IMAGE=registry:3.0.0@sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e
+PLAYWRIGHT_IMAGE=$(awk '$1 == "image:" && $2 ~ /playwright/ { print $2; exit }' compose.test.yaml)
+DEX_IMAGE=$(awk '$1 == "image:" && $2 ~ /dex/ { print $2; exit }' compose.yaml)
+
+step() { printf '\n== %s\n' "$*"; }
+fail() {
+    printf 'FAILED: %s\n' "$*" >&2
+    exit 1
+}
+by_project() { docker "$1" ls -q "${@:2}" --filter "label=com.docker.compose.project=$PROJECT"; }
+
+tmp=$(mktemp -d)
+home=$tmp/home
+cleanup() {
+    if [[ ${KEEP:-} == 1 ]]; then
+        printf '\nKept: https://ledger.test from the network %s_browsers, the server %s,\n' "$PROJECT" "$TARGET"
+        printf 'and %s. Remove with: KEEP= %s --down\n' "$tmp" "$0"
+        return
+    fi
+    down
+    rm -rf "$tmp"
+}
+down() {
+    docker rm -f -v "$TARGET" "$REGISTRY" >/dev/null 2>&1 || true
+    local ids
+    ids=$(docker ps -aq --filter "label=com.docker.compose.project=$PROJECT")
+    if [[ -n $ids ]]; then xargs docker rm -f -v <<<"$ids" >/dev/null; fi
+    ids=$(by_project volume)
+    if [[ -n $ids ]]; then xargs docker volume rm <<<"$ids" >/dev/null; fi
+    ids=$(by_project network)
+    if [[ -n $ids ]]; then xargs docker network rm <<<"$ids" >/dev/null; fi
+    docker image rm -f "$TARGET" "$IMAGE" >/dev/null 2>&1 || true
+    ids=$(docker image ls --filter "reference=*/test/$REGISTRY" --format '{{.Repository}}:{{.Tag}}')
+    if [[ -n $ids ]]; then xargs docker image rm -f <<<"$ids" >/dev/null; fi
+    docker image prune -f --filter label=ledger.deploy >/dev/null
+}
+if [[ ${1:-} == --down ]]; then
+    down
+    exit
+fi
+down
+trap cleanup EXIT
+
+step "The working tree as a commit"
+mkdir -p "$tmp/repo" "$home"
+# Without the files deleted but not yet committed.
+git ls-files -z --cached --others --exclude-standard |
+    tar -c --null --ignore-failed-read -T - 2>/dev/null | tar -x -C "$tmp/repo"
+git -C "$tmp/repo" init -q
+git -C "$tmp/repo" add -A
+git -C "$tmp/repo" -c user.name=test -c user.email=test@example.test -c commit.gpgSign=false \
+    commit -q -m test
+
+step "A server in a container"
+# sshd with this machine's Docker, as a user with this user's IDs whose home
+# has the same path in it and here, as Docker resolves bind mounts here.
+docker build -q -t "$TARGET" - >/dev/null <<'EOF'
+FROM alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2
+RUN apk add --no-cache bash coreutils docker-cli docker-cli-compose git openssh-server \
+    && ssh-keygen -A
+COPY <<'START' /start
+#!/bin/sh
+set -e
+addgroup -g "$GID" deploy
+adduser -D -u "$UID_" -G deploy -h "$HOME_" -s /bin/bash deploy
+group=$(getent group "$SOCKET_GID" | cut -d: -f1)
+if [ -z "$group" ]; then
+    group=docker-host
+    addgroup -g "$SOCKET_GID" "$group"
+fi
+addgroup deploy "$group"
+sed -i 's/^deploy:!/deploy:*/' /etc/shadow
+mkdir -p /etc/ssh/keys
+printf '%s\n' "$KEY" >/etc/ssh/keys/deploy
+exec /usr/sbin/sshd -D -e -o AuthorizedKeysFile=/etc/ssh/keys/%u -o PasswordAuthentication=no
+START
+RUN chmod +x /start
+CMD ["/start"]
+EOF
+key="$tmp/ssh key"
+ssh-keygen -q -t ed25519 -N '' -f "$key"
+docker run -d --name "$TARGET" \
+    -e UID_="$(id -u)" -e GID="$(id -g)" -e HOME_="$home" -e KEY="$(cat "$key.pub")" \
+    -e SOCKET_GID="$(stat -c %g /var/run/docker.sock)" \
+    -v /var/run/docker.sock:/var/run/docker.sock -v "$home:$home" \
+    -p 127.0.0.1::22 "$TARGET" >/dev/null
+port=$(docker port "$TARGET" 22/tcp | head -n 1 | cut -d: -f2)
+ssh_options=(-i "$key" -p "$port" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
+    -o LogLevel=ERROR -o BatchMode=yes)
+# The command is run by the shell of the server.
+# shellcheck disable=SC2029
+remote() { ssh "${ssh_options[@]}" deploy@127.0.0.1 "$@"; }
+for _ in $(seq 30); do
+    if remote docker version >/dev/null 2>&1; then break; fi
+    sleep 1
+done
+remote docker version >/dev/null || fail "no SSH to the server"
+# The images as they are pinned: scripts/pin-images is tried by itself below.
+deploy() { APP_IMAGE=$IMAGE "$tmp/repo/scripts/deploy" --skip-image-updates deploy@127.0.0.1 "${ssh_options[@]}"; }
+# Runs $2... and shows what it told only if it did not end as $1, ok or not.
+told=$tmp/told.log
+ends() {
+    local wanted=$1 was=ok
+    shift
+    "$@" >"$told" 2>&1 || was='not ok'
+    [[ $was == "$wanted" ]] || {
+        cat "$told"
+        fail "$* was $was"
+    }
+}
+tells() { grep -qF -- "$1" "$told" || { cat "$told" && fail "it did not tell: $1"; }; }
+server=$home/ledger/deploy/server
+backups=$home/ledger-backups
+up() { remote ledger/deploy/server/up "$@"; }
+restore() { remote ledger/deploy/server/restore "$@"; }
+container() { printf '%s' "$PROJECT-$1-1"; }
+sql() { docker exec "$(container postgres)" psql -U postgres -d ledger -At -v ON_ERROR_STOP=1 -c "$1"; }
+set_env() { sed -i "s|^$1=.*|$1=$2|" "$server/.env"; }
+
+step "The first deployment tells what to fill in"
+mkdir -p "$server"
+ends 'not ok' deploy
+for name in APP_HOST 'a sign-in provider' OIDC_ISSUER OPERATOR_EMAILS; do
+    tells "$name"
+done
+[[ -z $(by_project container -a) ]] || fail "something was started"
+echo "Nothing is started, and all that is missing is told."
+
+step "Deploying with settings"
+printf 'COMPOSE_PROJECT_NAME=%s\n' "$PROJECT" >>"$server/.env"
+set_env APP_IMAGE "$IMAGE"
+printf 'HTTP_PORT=127.0.0.1:\nHTTPS_PORT=127.0.0.1:\n' >>"$server/.env"
+set_env APP_HOST ledger.test
+set_env OIDC_ISSUER http://dex.test:5556/wrong
+set_env OIDC_CLIENT_ID ledger
+set_env OPERATOR_EMAILS ada@example.test
+echo ledger-test-secret >"$server/secrets/oidc-client-secret"
+sed -e 's|^issuer: .*|issuer: http://dex.test:5556|' -e 's|0.0.0.0:5606|0.0.0.0:5556|' \
+    -e 's|http://ledger-test.localhost:8391|https://ledger.test|' deploy/test/dex.yaml >"$home/dex.yaml"
+# The browsers reach Caddy and the organization's Dex on a network of their
+# own, by the public names, which the server cannot: it reaches Dex of DEX
+# on the network of the two.
+cat >"$server/compose.override.yaml" <<EOF
+services:
+  caddy:
+    environment: { TLS_OPTION: local_certs }
+    networks:
+      browsers: { aliases: [ledger.test] }
+    depends_on:
+      org-dex: { condition: service_healthy }
+  org-dex:
+    image: $DEX_IMAGE
+    command: ["dex", "serve", "/etc/dex.yaml"]
+    volumes: ["$home/dex.yaml:/etc/dex.yaml:ro"]
+    networks:
+      front: { aliases: [dex.test] }
+      browsers: { aliases: [dex.test] }
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:5556/healthz"]
+      interval: 1s
+      retries: 30
+networks:
+  browsers:
+EOF
+ends 'not ok' up
+tells 'Nobody can sign in yet: http://dex.test:5556/wrong'
+# With comments and quotes, as Compose takes them.
+set_env OIDC_ISSUER '"http://dex.test:5556" # the provider'
+set_env BACKUP_DIR "$backups # on this disk"
+ends ok deploy
+tells 'Regnskap is at https://ledger.test.'
+echo "A wrong provider is told of, and the right one is found."
+
+step "Signing in through Caddy"
+browse() {
+    docker run --rm --network "${PROJECT}_browsers" --ipc host --init \
+        --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/ui:/ui:ro" -w /ui \
+        -e LEDGER_URL=https://ledger.test -e SIGN_IN "$PLAYWRIGHT_IMAGE" node scripts/server-check.ts "$@"
+}
+browse make 'FAU Solbakken' | tee "$tmp/made.log"
+link=$(grep -o 'https://.*/invite/.*' "$tmp/made.log")
+
+step "The server's own role"
+# As the server connects, with its password.
+app_sql() {
+    docker exec "$(container postgres)" psql -X -At -v ON_ERROR_STOP=1 -c "$1" \
+        "$(sed 's|@postgres/|@127.0.0.1/|' "$server/secrets/database-url")"
+}
+# What in the database is not the server's role's.
+others="select count(*) from (
+    select relowner as owner from pg_class c join pg_namespace n on n.oid = relnamespace
+        where nspname not like 'pg\\_%' and nspname <> 'information_schema'
+    union all select proowner from pg_proc p join pg_namespace n on n.oid = pronamespace
+        where nspname not like 'pg\\_%' and nspname <> 'information_schema'
+    union all select typowner from pg_type t join pg_namespace n on n.oid = typnamespace
+        where nspname not like 'pg\\_%' and nspname <> 'information_schema'
+    union all select datdba from pg_database where datname = current_database()
+) owners where owner <> 'ledger'::regrole"
+own_role() {
+    [[ $(<"$server/secrets/database-url") == postgres://ledger:* ]] ||
+        fail "the server does not connect as its own role"
+    [[ $(app_sql 'select rolsuper or rolcreaterole or rolcreatedb or rolreplication or rolbypassrls
+        from pg_roles where rolname = current_user') == f ]] || fail "the server's role may do too much"
+    if app_sql 'create role intruder' >/dev/null 2>&1; then fail "the server's role makes roles"; fi
+    if app_sql "copy (select 1) to program 'true'" >/dev/null 2>&1; then fail "the server's role runs programs"; fi
+    # Which would run as whoever changes the database, also the superuser.
+    if app_sql "create function public.on_ddl() returns event_trigger language plpgsql as 'begin end';
+        create event trigger on_ddl on ddl_command_start execute function public.on_ddl()" >/dev/null 2>&1; then
+        fail "the server's role makes event triggers"
+    fi
+    if docker exec "$(container postgres)" psql -X -At -U ledger -d postgres -c 'select 1' >/dev/null 2>&1; then
+        fail "the server's role reaches the database postgres"
+    fi
+    [[ $(app_sql "select pg_get_userbyid(relowner) from pg_class where relname = '_sqlx_migrations'") == ledger ]] ||
+        fail "the server's role has not migrated the database"
+    [[ $(sql "$others") == 0 ]] || fail "not all of the database is the server's role's"
+}
+own_role
+# As made by a superuser elsewhere, such as where it was tried first. Not
+# among the backups, which are counted below.
+old_dump=$home/elsewhere.dump
+docker exec "$(container postgres)" sh -c 'createdb -U postgres elsewhere &&
+    pg_dump -U postgres -Fc ledger | pg_restore -U postgres -d elsewhere --no-owner &&
+    pg_dump -U postgres -Fc elsewhere && dropdb -U postgres elsewhere' >"$old_dump"
+echo "The server is no superuser, but owns all of its database."
+
+step "Only Caddy is reachable, and the secrets are closed"
+published=$(docker ps --filter "label=com.docker.compose.project=$PROJECT" \
+    --format '{{.Label "com.docker.compose.service"}} {{.Ports}}' | grep -- '->' | cut -d' ' -f1)
+[[ $published == caddy ]] || fail "published: $published"
+# The port of Caddy's container of the time, which changes as it is made anew.
+caddy_port() { docker port "$(container caddy)" "$1/tcp" | cut -d: -f2; }
+ask() {
+    local port
+    port=$(caddy_port 443)
+    curl -sk --resolve "ledger.test:$port:127.0.0.1" "${@:2}" "https://ledger.test:$port$1"
+}
+ready() { [[ $(ask /readyz -o /dev/null -w '%{http_code}') == 200 ]] || fail "the server is not ready"; }
+ready
+location=$(curl -s -o /dev/null -w '%{redirect_url}' -H 'Host: ledger.test' "http://127.0.0.1:$(caddy_port 80)/")
+[[ $location == https://ledger.test/ ]] || fail "HTTP goes to $location"
+headers=$(ask / -D - -o /dev/null)
+grep -qi '^strict-transport-security:' <<<"$headers" || fail "no HSTS"
+grep -qi "^content-security-policy: default-src 'self'" <<<"$headers" || fail "not the server's CSP"
+for closed in "$server/secrets" "$backups"; do
+    # Perhaps with the bit that gives what is in it the directory's group.
+    [[ $(stat -c %a "$closed") == *700 ]] || fail "$closed is open: $(stat -c %a "$closed")"
+done
+[[ $(stat -c %a "$server/.env") == 600 ]] || fail ".env is open"
+# Also as the server is away.
+docker stop "$(container app)" >/dev/null
+[[ $(ask /invite/secret -o /dev/null -w '%{http_code}') == 502 ]] || fail "the server is not away"
+docker start "$(container app)" >/dev/null
+[[ $(docker logs "$(container caddy)" 2>&1) == *'"status":502'* ]] || fail "Caddy logs no errors"
+if grep -q '/invite/' <<<"$(docker logs "$(container caddy)" 2>&1)"; then fail "Caddy logs secret addresses"; fi
+[[ $(docker inspect -f '{{.Config.User}} {{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapAdd}}' "$(container caddy)") == '10001:10001 true []' ]] ||
+    fail "Caddy is root, may write where it would, or has capabilities"
+[[ -z $(docker exec "$(container caddy)" find /data ! -user 10001) ]] ||
+    fail "what Caddy has is not its user's"
+ready
+echo "Only Caddy is published, as no root; HTTPS answers, and HTTP goes to it."
+
+step "Other names lead to it"
+started=$(docker inspect -f '{{.State.StartedAt}}' "$(container app)")
+for wrong in 'accounts.test,fau.test' 'årsregnskap.test' 'https://accounts.test' '*.test' accounts.test.; do
+    set_env APP_ALIASES "$wrong"
+    ends 'not ok' up
+    tells "but has $wrong."
+done
+set_env APP_ALIASES '" "'
+ends 'not ok' up
+tells 'is only spaces'
+set_env APP_HOST ledger.test.
+ends 'not ok' up
+tells 'is a name alone'
+set_env APP_HOST ledger.test
+for twice in Ledger.test 'accounts.test ACCOUNTS.test'; do
+    set_env APP_ALIASES "\"$twice\""
+    ends 'not ok' up
+    tells 'is there twice'
+done
+set_env APP_ALIASES '"accounts.test  xn--rsregnskap-05a.test"'
+ends ok up
+[[ $(docker inspect -f '{{.State.StartedAt}}' "$(container app)") == "$started" ]] || fail "the server was started again"
+ready
+# Its own certificate too, which the handshake fails without.
+for alias in accounts.test xn--rsregnskap-05a.test; do
+    port=$(caddy_port 443)
+    location=$(curl -sk --resolve "$alias:$port:127.0.0.1" -o /dev/null -w '%{http_code} %{redirect_url}' \
+        "https://$alias:$port/entries/a%20b?year=2026&x=1")
+    [[ $location == '302 https://ledger.test/entries/a%20b?year=2026&x=1' ]] || fail "$alias goes to $location"
+    location=$(curl -s -o /dev/null -w '%{redirect_url}' -H "Host: $alias" "http://127.0.0.1:$(caddy_port 80)/")
+    [[ $location == "https://$alias/" ]] || fail "$alias by HTTP goes to $location"
+done
+echo "Each has a certificate and leads to the same page, and wrong ones are refused."
+
+step "Backups by themselves"
+first=("$backups"/ledger-*.dump)
+((${#first[@]} == 1)) || fail "not one backup from the start: ${first[*]}"
+[[ $(stat -c '%u %a' "${first[0]}") == "$(id -u) 600" ]] || fail "the backup has the wrong owner or mode"
+check() { docker exec "$(container backup)" bash /backup/backup check; }
+check || fail "a new backup does not count"
+# As if it was made two days ago, and others long before.
+touch -d '2 days ago' "${first[0]}"
+touch -d '31 days ago' "$backups/ledger-20000101T000000Z.dump"
+touch -d '29 days ago' "$backups/ledger-20000102T000000Z.dump"
+if check; then fail "a backup of two days ago counts as of the last"; fi
+docker restart -t 1 "$(container backup)" >/dev/null
+for _ in $(seq 30); do
+    if check 2>/dev/null; then break; fi
+    sleep 1
+done
+check || fail "no backup is made when the last one is old"
+for _ in $(seq 10); do
+    if [[ ! -e $backups/ledger-20000101T000000Z.dump ]]; then break; fi
+    sleep 1
+done
+[[ ! -e $backups/ledger-20000101T000000Z.dump ]] || fail "a backup of 31 days ago is kept"
+[[ -e $backups/ledger-20000102T000000Z.dump ]] || fail "a backup of 29 days ago is deleted"
+[[ -e ${first[0]} ]] || fail "the first backup is deleted"
+rm "$backups/ledger-20000102T000000Z.dump"
+# With too little room.
+postgres_image=$(docker inspect -f '{{.Image}}' "$(container backup)")
+left=$(docker run --rm --network "${PROJECT}_back" --tmpfs /backups:size=16k \
+    -v "$server/backup:/backup:ro" -v "$server/secrets:/run/secrets:ro" --entrypoint bash \
+    "$postgres_image" -c 'bash /backup/backup now 2>/dev/null && echo made; ls -A /backups')
+[[ -z $left ]] || fail "what had no room left: $left"
+# When the last one was to be, as clocks change, at times in UTC.
+cat >"$home/due" <<EOF
+now=
+date() {
+    case \$1 in
+    +*) command date -d "@\$now" "\$1" ;;
+    '-d') command date -d "\${2/yesterday/\$(command date -d "@\$((now - 86400))" +%F)}" "\${@:3}" ;;
+    esac
+}
+$(sed -n -e '/^due_on()/p' -e '/^last_due()/,/^}/p' "$server/backup/backup")
+while read -r at time; do
+    now=\$(TZ=UTC command date -d "\$time" +%s)
+    TZ=UTC command date -d "@\$(last_due)" +%d.%H:%M
+done
+EOF
+due=$(docker run --rm -i -e TZ=Europe/Oslo -v "$home/due:/due:ro" --entrypoint bash "$postgres_image" /due <<'EOF'
+03:15 2026-03-29 12:00
+02:30 2026-03-29 01:05
+02:30 2026-03-29 02:05
+02:30 2026-10-25 00:35
+02:30 2026-10-25 01:35
+EOF
+)
+[[ $due == $'29.01:15\n28.01:30\n29.02:00\n24.00:30\n25.01:30' ]] || fail "as clocks change, backups are due at $due"
+echo "One at once, one when it is time, and those past their days are deleted."
+
+step "Usernames and passwords, at Dex"
+# In the quotes of the server's shell.
+dex_user() { remote "ledger/deploy/server/dex-user$(printf ' %q' "$@")"; }
+ends 'not ok' dex_user list
+tells 'Dex is not on here'
+set_env DEX 1
+ends 'not ok' up
+tells 'DEX and OIDC_ISSUER are both set'
+for name in OIDC_ISSUER OIDC_CLIENT_ID; do set_env "$name" ''; done
+ends ok up
+tells 'Regnskap is at https://ledger.test.'
+[[ $(stat -c %a "$server/dex") == *700 ]] || fail "dex/ is open"
+ends ok dex_user add Dora@Example.test 'Dora Dex' <<<'a-first-password'
+ends 'not ok' dex_user add dora@example.test 'Dora Again' <<<'a-first-password'
+tells 'There is someone with the email dora@example.test already'
+ends 'not ok' dex_user add 'not an email' Nobody <<<'a-first-password'
+tells 'is not an email address'
+ends 'not ok' dex_user add ole@example.test Ole <<<'short'
+tells 'shorter than 12'
+# One that is made, which is told.
+ends ok dex_user add ole@example.test 'Ole "O" Olsen' </dev/null
+made=$(sed -n 's/^The password of ole@example.test is: //p' "$told")
+[[ ${#made} -ge 20 ]] || fail "no password is told: $(<"$told")"
+ends ok dex_user list
+[[ $(<"$told") == "dora@example.test"*"Dora Dex"$'\n'"ole@example.test"*'Ole "O" Olsen' ]] ||
+    fail "the list is $(<"$told")"
+grep -q '^  - email: "ole@example.test"$' "$server/dex/config.yaml" || fail "Dex is not told of Ole"
+issuer=$(ask /dex/.well-known/openid-configuration | tr -d '[:space:]')
+[[ $issuer == *'"issuer":"https://ledger.test/dex"'* ]] || fail "Dex does not answer through Caddy: $issuer"
+headers=$(ask /dex/auth -D - -o /dev/null)
+grep -qi "^content-security-policy: default-src 'self'; script-src 'self' 'sha256-" <<<"$headers" ||
+    fail "Dex's pages have no CSP"
+[[ $(ask /auth/providers) == '[{"id":"oidc","name":null,"kind":"password"}]' ]] ||
+    fail "the providers are $(ask /auth/providers)"
+# By the link that Ada made, who signs in elsewhere.
+SIGN_IN=$'dora@example.test\ta-first-password\tDora Dex' browse join "$link"
+ends ok dex_user password dora@example.test <<<'a-second-password'
+SIGN_IN=$'dora@example.test\ta-second-password\tDora Dex' browse saw 'FAU Solbakken'
+# What YAML would read otherwise, unquoted, and a password as it is given.
+odd=$'*Åse: Ødegård # \\æ\\'
+ends ok dex_user add aase@example.test "$odd" <<<'  a password with spaces '
+ends ok dex_user list
+[[ $(<"$told") == *"aase@example.test"*" $odd" ]] || fail "the list is $(<"$told")"
+# Whom nobody has invited.
+SIGN_IN="aase@example.test"$'\t''  a password with spaces '$'\t'"$odd" browse turned-away
+ends ok dex_user remove ole@example.test
+ends 'not ok' dex_user remove ole@example.test
+tells 'There is nobody with the email ole@example.test'
+ends ok dex_user list
+[[ $(<"$told") != *ole@* ]] || fail "Ole is still there"
+# And back to the organization's own provider, without Dex.
+set_env DEX ''
+set_env OIDC_ISSUER http://dex.test:5556
+set_env OIDC_CLIENT_ID ledger
+ends ok up
+[[ -z $(docker ps -aq --filter "name=^$(container dex)$") ]] || fail "Dex is left"
+echo "People added by dex-user sign in at Dex through Caddy, and DEX is refused beside another."
+
+step "Deploying again keeps the secrets and the data"
+state() { cat "$server/.env" "$server"/secrets/* | sha256sum; }
+before=$(state)
+started=$(docker inspect -f '{{.State.StartedAt}}' "$(container app)")
+count=$(find "$backups" -name '*.dump' | wc -l)
+ends ok deploy
+[[ $(state) == "$before" ]] || fail "the secrets or the settings changed"
+[[ $(docker inspect -f '{{.State.StartedAt}}' "$(container app)") == "$started" ]] || fail "the server was started again"
+[[ $(find "$backups" -name '*.dump' | wc -l) == "$count" ]] || fail "backed up without a new image"
+browse saw 'FAU Solbakken'
+
+step "A new image backs the database up first"
+old=$(docker image inspect -f '{{.Id}}' "$IMAGE")
+printf 'FROM %s\nLABEL ledger.test=new\n' "$IMAGE" | docker build -q -t "$IMAGE" - >/dev/null
+ends ok up
+dump=$(sed -n 's/^Backed up the database to \(.*\)\.$/\1/p' "$told")
+[[ -n $dump && $(head -c 5 "$dump") == PGDMP ]] || fail "no backup is told of"
+[[ $(docker inspect -f '{{.Image}}' "$(container app)") == "$(docker image inspect -f '{{.Id}}' "$IMAGE")" ]] ||
+    fail "the server runs the old image"
+if docker image inspect "$old" >/dev/null 2>&1; then fail "the old image is left"; fi
+echo "Backed up to ${dump##*/}, and removed the old image."
+
+step "A version that does not start, and back"
+docker tag "$IMAGE" "$IMAGE-good"
+printf 'FROM %s\nENTRYPOINT ["/ledger", "health"]\n' "$IMAGE" | docker build -q -t "$IMAGE" - >/dev/null
+ends 'not ok' up
+tells 'It did not start.'
+docker tag "$IMAGE-good" "$IMAGE"
+docker image rm "$IMAGE-good" >/dev/null
+# Also without its container, it is backed up first.
+docker rm -f "$(container app)" >/dev/null
+ends ok up
+tells 'Backed up the database to'
+ready
+browse saw 'FAU Solbakken'
+
+step "Restoring"
+# As a newer version and its users might leave it.
+app_sql "create table later (id int); update organizations set name = 'Ødelagt'" >/dev/null
+head -c 2000 "$dump" >"$home/broken.dump"
+ends 'not ok' restore --yes "$home/broken.dump"
+tells 'Nothing is changed.'
+# Whole by its list, but not by what it holds.
+head -c "$(($(stat -c %s "$dump") * 3 / 4))" "$dump" >"$home/cut.dump"
+ends 'not ok' restore --yes "$home/cut.dump"
+[[ $(sql 'select name from organizations') == Ødelagt ]] || fail "what is not a backup changed the data"
+ends 'not ok' restore "$dump" </dev/null
+[[ $(sql 'select name from organizations') == Ødelagt ]] || fail "restored without asking"
+running() { [[ $(docker inspect -f '{{.State.Running}}' "$(container app)") == true ]]; }
+running || fail "the server was left stopped"
+# As the connection is lost in the midst of it.
+"$server/restore" --yes "$dump" >/dev/full 2>&1 &
+restoring=$!
+while running && kill -0 "$restoring" 2>/dev/null; do sleep 0.1; done
+kill -HUP "$restoring" || fail "the restore ended before it stopped the server"
+if wait "$restoring"; then fail "restored though it was interrupted"; fi
+running || fail "the server was left stopped as the connection was lost"
+[[ $(sql 'select name from organizations') == Ødelagt ]] || fail "an interrupted restore changed the data"
+ends ok restore --yes "$dump"
+[[ $(sql "select to_regclass('later') is null") == t ]] || fail "what the newer version added is left"
+[[ $(sql "select string_agg(datname, ' ') from pg_database where datname like 'ledger%'") == ledger ]] ||
+    fail "databases are left behind"
+before=$(sed -n 's/^Backed up what was there as \(.*\)\.$/\1/p' "$told")
+own_role
+ready
+browse saw 'FAU Solbakken'
+# Of a superuser elsewhere, with the superuser never in the server's database
+# meanwhile, where what the server's role may have planted would run as it.
+sql 'alter system set log_connections = on' >/dev/null
+sql 'select pg_reload_conf()' >/dev/null
+entered() { docker logs --since "$1" "$(container postgres)" 2>&1 | grep -c 'connection authorized: user=postgres database=ledger'; }
+since=$(date +%s)
+for _ in $(seq 10); do
+    sql 'select 1' >/dev/null
+    if (($(entered "$since") > 0)); then break; fi
+    sleep 1
+done
+(($(entered "$since") > 0)) || fail "PostgreSQL does not log who connects"
+sleep 2
+since=$(date +%s)
+ends ok restore --yes "$old_dump"
+ends ok up
+(($(entered "$since") == 0)) || fail "the superuser went into the server's database"
+sql 'alter system reset log_connections' >/dev/null
+sql 'select pg_reload_conf()' >/dev/null
+own_role
+ready
+# The way in to accounts that are moved here: a link made there, not used yet.
+SIGN_IN=$'kari@example.test\tpassword\tKari Kasserer' browse join "$link"
+# And back, as one may regret it.
+ends ok restore --yes "$backups/$before"
+[[ $(sql 'select name from organizations') == Ødelagt ]] || fail "what was there before is not in $before"
+echo "Restored, with nothing left of what came after, and back again."
+
+step "New passwords of the database"
+old_password=$(<"$server/secrets/postgres-password")
+old_app_password=$(<"$server/secrets/app-password")
+rm "$server/secrets/postgres-password" "$server/secrets/app-password"
+ends ok up
+[[ $(<"$server/secrets/postgres-password") != "$old_password" ]] || fail "the password is the old one"
+[[ $(<"$server/secrets/app-password") != "$old_app_password" ]] || fail "the server's password is the old one"
+ready
+own_role
+docker exec "$(container backup)" bash /backup/backup now >/dev/null || fail "the backups have the old password"
+echo "The server and the backups use them."
+
+step "Updating itself from a private registry"
+caddy_image=$(docker inspect -f '{{.Config.Image}}' "$(container caddy)")
+mkdir "$tmp/registry"
+printf 'test:%s\n' "$(docker run --rm "$caddy_image" caddy hash-password --plaintext secret)" >"$tmp/registry/users"
+docker run -d --name "$REGISTRY" -p 127.0.0.1::5000 -v "$tmp/registry:/auth:ro" \
+    -e REGISTRY_AUTH=htpasswd -e REGISTRY_AUTH_HTPASSWD_REALM=test -e REGISTRY_AUTH_HTPASSWD_PATH=/auth/users \
+    "$REGISTRY_IMAGE" >/dev/null
+# Docker takes one on loopback without TLS.
+registry=127.0.0.1:$(docker port "$REGISTRY" 5000/tcp | head -n 1 | cut -d: -f2)
+published=$registry/test/$REGISTRY
+for _ in $(seq 30); do
+    if [[ $(curl -s -o /dev/null -w '%{http_code}' "http://$registry/v2/") == 401 ]]; then break; fi
+    sleep 1
+done
+# The keys, made as they would be, and the public one committed.
+export COSIGN_PASSWORD=a-test-password
+ends ok "$tmp/repo/scripts/cosign-key" "$home/keys"
+git -C "$tmp/repo" add deploy/server/cosign.pub
+git -C "$tmp/repo" -c user.name=test -c user.email=test@example.test -c commit.gpgSign=false commit -qm key
+# Not with the logins of who runs this. With another key if KEY is set.
+publish() {
+    COSIGN_KEY=${KEY:-$home/keys/cosign.key} DOCKER_CONFIG=$tmp/docker "$tmp/repo/scripts/publish" --skip-image-updates "$published"
+}
+DOCKER_CONFIG=$tmp/docker docker login -u test --password-stdin "$registry" <<<secret >/dev/null 2>&1
+update() { remote ledger/deploy/server/update; }
+# Commits $1 as the end of the Dockerfile.
+version() {
+    printf '%s\n' "$1" >>"$tmp/repo/Dockerfile"
+    git -C "$tmp/repo" -c user.name=test -c user.email=test@example.test -c commit.gpgSign=false commit -qam "$1"
+}
+runs_version() { [[ $(docker inspect -f '{{index .Config.Labels "ledger.version"}}' "$(container app)") == "$1" ]]; }
+dumps() { find "$backups" -name '*.dump' | wc -l; }
+
+ends 'not ok' update
+tells 'is to be an image in a registry'
+version 'LABEL ledger.version=one'
+one=$(git -C "$tmp/repo" rev-parse --short HEAD)
+ends ok publish
+set_env APP_IMAGE "$published:stable"
+# Not the one in deploy/server, which is there once a key has been made.
+set_env COSIGN_PUBLIC_KEY "$home/keys/missing.pub"
+ends 'not ok' up
+tells 'There is no public key in'
+# Where it is chosen to be, rather than in deploy/server.
+set_env COSIGN_PUBLIC_KEY "$home/keys/cosign.pub"
+ends 'not ok' up
+tells "docker login $registry"
+remote docker login -u test --password-stdin "$registry" <<<secret >/dev/null 2>&1
+ends ok up
+runs_version one || fail "the server does not run what was published"
+[[ $(docker inspect -f '{{.Config.Image}}' "$(container app)") == "$published@sha256:"* ]] ||
+    fail "the server does not run the image by its digest"
+
+started=$(docker inspect -f '{{.State.StartedAt}}' "$(container app)")
+count=$(dumps)
+ends ok update
+[[ ! -s $told ]] || fail "nothing new, but it told: $(<"$told")"
+[[ $(docker inspect -f '{{.State.StartedAt}}' "$(container app)") == "$started" && $(dumps) == "$count" ]] ||
+    fail "updated without a new image"
+
+version 'LABEL ledger.version=two'
+ends ok publish
+# With the logins in a credential store, which cosign cannot reach from its
+# container: told of, and then given as COSIGN_DOCKER_CONFIG.
+docker exec -i -u root "$TARGET" sh -c 'cat >/usr/local/bin/docker-credential-test && chmod +x /usr/local/bin/docker-credential-test' <<'EOF'
+#!/bin/sh
+[ "$1" = get ] || exit 0
+printf '{"ServerURL":"%s","Username":"test","Secret":"secret"}' "$(cat)"
+EOF
+logins=$(<"$home/.docker/config.json")
+printf '{"credsStore": "test"}\n' >"$home/.docker/config.json"
+ends 'not ok' update
+tells 'COSIGN_DOCKER_CONFIG'
+runs_version one || fail "updated though cosign could not read the signature"
+mkdir "$home/cosign-docker"
+printf '%s\n' "$logins" >"$home/cosign-docker/config.json"
+set_env COSIGN_DOCKER_CONFIG "$home/cosign-docker"
+old=$(docker inspect -f '{{.Image}}' "$(container app)")
+exec 8<"$server"
+flock 8
+ends ok update
+tells 'Something else is being done here.'
+exec 8<&-
+docker stop "$(container app)" >/dev/null
+ends ok update
+tells 'The application is stopped.'
+if running; then fail "what was stopped is started"; fi
+docker start "$(container app)" >/dev/null
+runs_version one || fail "updated when it should not be"
+ends ok update
+tells 'Backed up the database to'
+runs_version two || fail "not updated to what was published"
+if docker image inspect "$old" >/dev/null 2>&1; then fail "the image it replaced is left"; fi
+ready
+printf '%s\n' "$logins" >"$home/.docker/config.json"
+set_env COSIGN_DOCKER_CONFIG ''
+
+# An older one, signed as it was published, pushed as stable again by
+# whoever can push: refused, and what runs goes on.
+manifest() { curl -sf -u test:secret -H "Accept: $types" "${@:2}" "http://$registry/v2/test/$REGISTRY/manifests/$1"; }
+types=application/vnd.oci.image.index.v1+json,application/vnd.oci.image.manifest.v1+json
+types+=,application/vnd.docker.distribution.manifest.list.v2+json,application/vnd.docker.distribution.manifest.v2+json
+type=$(manifest "$one" -I | sed -n 's/^content-type: *//Ip' | tr -d '\r')
+manifest "$one" -o "$tmp/manifest"
+manifest stable -X PUT -H "Content-Type: $type" --data-binary "@$tmp/manifest" -o /dev/null ||
+    fail "the older image could not be pushed as stable"
+ends 'not ok' update
+tells "before the one that runs"
+tells 'up --allow-older'
+runs_version two || fail "went back to an older image that was pushed as stable"
+ready
+
+# Signed with another key, or not at all: refused, and what runs goes on.
+ends ok "$tmp/repo/scripts/cosign-key" "$home/other"
+git -C "$tmp/repo" checkout -q deploy/server/cosign.pub
+version 'LABEL ledger.version=other-key'
+KEY=$home/other/cosign.key ends ok publish
+ends 'not ok' update
+tells 'which is not signed with the key in'
+runs_version two || fail "what is signed with another key runs"
+printf 'FROM %s\nLABEL ledger.version=unsigned\n' "$published:stable" |
+    DOCKER_CONFIG=$tmp/docker docker build -q -t "$published:stable" - >/dev/null
+DOCKER_CONFIG=$tmp/docker docker push -q "$published:stable" >/dev/null
+for run in update up; do
+    ends 'not ok' "$run"
+    tells 'which is not signed with the key in'
+    runs_version two || fail "what is not signed runs, by $run"
+done
+ready
+
+version 'ENTRYPOINT ["/ledger", "health"]'
+ends ok publish
+ends 'not ok' update
+tells 'It did not start.'
+ends 'not ok' update
+tells 'not all of it works'
+tells 'app is '
+# Also from between two of its tries, when it is starting once more: a short
+# moment, looked for until then. What is starting is waited out.
+for _ in $(seq 600); do
+    [[ $(docker inspect -f '{{.State.Status}} {{.State.Health.Status}}' "$(container app)") != 'running starting' ]] ||
+        break
+    sleep 0.05
+done
+ends 'not ok' update
+tells 'app is '
+set_env APP_IMAGE "$published:$one"
+ends 'not ok' up
+tells 'up --allow-older'
+ends ok up --allow-older
+runs_version one || fail "not back at the version chosen"
+ends ok update
+runs_version one || fail "left the version chosen"
+version 'LABEL ledger.version=three'
+sed -i '/^ENTRYPOINT .*"health"/d' "$tmp/repo/Dockerfile"
+git -C "$tmp/repo" -c user.name=test -c user.email=test@example.test -c commit.gpgSign=false commit -qam fixed
+ends ok publish
+# With the one that does not start still here as stable.
+set_env APP_IMAGE "$published:stable"
+ends ok up
+runs_version three || fail "following stable again, it does not run the newest"
+ends 'not ok' deploy
+tells 'What was sent is'
+runs_version three || fail "what was sent runs, though another is chosen"
+# As if interrupted before it was started.
+docker rm -f "$(container app)" >/dev/null
+docker compose -p "$PROJECT" --project-directory "$server" create app >/dev/null 2>&1
+ends ok update
+ready
+docker stop "$(container backup)" >/dev/null
+ends 'not ok' update
+tells 'backup is exited'
+docker start "$(container backup)" >/dev/null
+# With Dex, which is looked at too.
+for name in OIDC_ISSUER OIDC_CLIENT_ID; do set_env "$name" ''; done
+set_env DEX 1
+ends ok up
+ends ok update
+docker stop "$(container dex)" >/dev/null
+ends 'not ok' update
+tells 'dex is exited'
+docker start "$(container dex)" >/dev/null
+remote docker logout "$registry" >/dev/null 2>&1
+ends 'not ok' update
+tells 'could not be pulled'
+ready
+[[ $(sql 'select name from organizations') == Ødelagt ]] || fail "the data is not as it was"
+echo "Updated with a backup, left alone when it should be, and back from a version that does not work."
+
+printf '\nAll good.\n'
