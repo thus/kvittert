@@ -127,8 +127,14 @@ many are added as the file has more of than are there. Those from before the acc
 For each line, the app suggests what it is:
 
 1. The outlays whose IDs are in the text, if they come to the amount.
-2. An entry of the same amount on that account within a few days, which no line is linked to.
-3. The only unpaid outlay of that amount, unless the text has the ID of another.
+2. An entry of the same amount on that account within a few days, which no line is linked to, of the one whose name
+   is in the text.
+3. What is owed to the one whose name is in the text: the only outlay of that amount, or all of them together.
+4. Any other entry of the same amount on that account within a few days.
+5. The only unpaid outlay of that amount, unless the text has the name of someone else who is owed.
+
+An outlay is not guessed for a text that has the ID of another. The file from DNB Bedrift may have no more than the
+name of who is paid, without the message, so the ID alone is not enough.
 
 The treasurer confirms, or records the line as something new, with day, amount and account filled in. A line that
 is not for the accounts is set aside. An entry and its line must be of the same amount on the same account. If the

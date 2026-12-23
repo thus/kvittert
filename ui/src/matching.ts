@@ -42,6 +42,15 @@ function outlaysIn(books: Books, entries: Entry[], text: string): Set<number> {
   return found
 }
 
+const wordsOf = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
+
+/** Whether `text` has the whole name of who `entry` is of. The bank may add a middle name. */
+function isTo({ party }: Entry, text: string): boolean {
+  const name = wordsOf(party ?? '')
+  const words = new Set(wordsOf(text))
+  return name.length > 0 && name.every((word) => words.has(word))
+}
+
 /** What `lines` that are not recorded may be, by their ids. Nothing is suggested for two of them. */
 export function suggest(
   books: Books,
@@ -89,13 +98,28 @@ export function suggest(
     if (outlays.length > 0 && total === line.amount) pay(line, outlays)
     else link(line, ({ settles }) => settles.some(({ number }) => named.has(number)))
   }
+  // Then by name, which may be all that the bank tells of a payment.
+  for (const { line, named } of open) {
+    if (!found.has(line.id)) link(line, (entry) => isTo(entry, line.description))
+    if (found.has(line.id) || named.size > 0) continue
+    const owed = [...unpaid]
+      .filter((outlay) => outlay.day <= line.day && isTo(outlay, line.description))
+      .sort((a, b) => a.number - b.number)
+    const alike = owed.filter(({ total }) => total === line.amount)
+    const total = owed.reduce((sum, outlay) => sum + outlay.total, 0)
+    if (alike.length === 1) pay(line, alike)
+    else if (alike.length === 0 && owed.length > 0 && total === line.amount) pay(line, owed)
+  }
+  // And last by the amount alone, unless it names someone else who is owed.
   for (const { line } of open) if (!found.has(line.id)) link(line)
   for (const { line, named } of open) {
     if (found.has(line.id) || named.size > 0) continue
-    const owed = [...unpaid].filter(
-      (outlay) => outlay.total === line.amount && outlay.day <= line.day,
+    const [outlay, another] = [...unpaid].filter(
+      ({ total, day }) => total === line.amount && day <= line.day,
     )
-    if (owed.length === 1) pay(line, owed)
+    if (!outlay || another) continue
+    const toAnother = [...unpaid].some((each) => isTo(each, line.description))
+    if (isTo(outlay, line.description) || !toAnother) pay(line, [outlay])
   }
   return found
 }

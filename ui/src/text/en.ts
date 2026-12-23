@@ -279,7 +279,7 @@ export const en: Text = {
     recorded: 'The payment is recorded.',
     choose: (id) => `Choose ${id}`,
     chosen: (count, amount) => `${String(count)} chosen, ${amount} kr`,
-    hint: 'Write the ID in the message as you pay, and the app knows the payment from the bank. Choose several if you pay them as one.',
+    hint: 'Write the ID in the message as you pay, for the one who is paid to see what it is for. Choose several if you pay them as one.',
     from: (account) => `from ${account}`,
   },
   activity: {

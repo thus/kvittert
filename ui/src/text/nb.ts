@@ -280,7 +280,7 @@ export const nb = {
     recorded: 'Utbetalingen er ført.',
     choose: (id: string) => `Velg ${id}`,
     chosen: (count: number, amount: string) => `${String(count)} valgt, ${amount} kr`,
-    hint: 'Skriv ID i meldingen når du betaler, så kjenner appen igjen betalingen fra banken. Velg flere hvis du betaler dem samlet.',
+    hint: 'Skriv ID i meldingen når du betaler, så den som får pengene, ser hva de gjelder. Velg flere hvis du betaler dem samlet.',
     from: (account: string) => `fra ${account}`,
   },
   activity: {

@@ -46,6 +46,41 @@ it('knows a payment by its IDs, and else by what only one outlay is of', () => {
   expect(told(books, [line('c', -70)], [paid])).toEqual({})
 })
 
+it('knows a payment by the name of who is paid', () => {
+  const owed = (number: number, total: number, party: string) => ({
+    ...entry(number, 'outlay', total),
+    party,
+  })
+  const outlays = [
+    owed(1, -100, 'Marte Lunde'),
+    owed(2, -100, 'Jonas Strand'),
+    owed(3, -60, 'Ingrid Solberg'),
+    owed(4, -30, 'Ingrid Solberg'),
+  ]
+  const lines = [line('a', -100, 'Jonas Emil Strand'), line('b', -90, 'INGRID SOLBERG')]
+  expect(told(books, lines, outlays)).toEqual({ a: 'pays 2', b: 'pays 3 4' })
+  // Part of a name is not enough, nor are two of as much to the same one told apart.
+  expect(told(books, [line('a', -100, 'Marte Strand')], outlays)).toEqual({})
+  const twice = [owed(1, -100, 'Marte Lunde'), owed(2, -100, 'Marte Lunde')]
+  expect(told(books, [line('a', -100, 'Marte Lunde')], twice)).toEqual({})
+  // Nor is it what is owed to another.
+  const others = [owed(1, -60, 'Marte Lunde'), owed(2, -100, 'Jonas Strand')]
+  expect(told(books, [line('a', -100, 'Marte Lunde')], others)).toEqual({})
+  // It goes before something else of as much, which is left for its own line.
+  const shop = { ...entry(5, 'expense', -100), party: 'Kiwi Solbakken' }
+  const both = [line('a', -100, 'Marte Lunde'), line('b', -100, 'Varekjøp Kiwi')]
+  expect(told(books, both, [owed(1, -100, 'Marte Lunde'), shop])).toEqual({
+    a: 'pays 1',
+    b: 'is 5',
+  })
+  // Also of what is recorded, however near in time another is.
+  const recorded = [
+    { ...entry(5, 'expense', -100), party: 'Marte Lunde' },
+    { ...entry(6, 'expense', -100), party: 'Jonas Strand', day: '2026-10-12' },
+  ]
+  expect(told(books, [line('a', -100, 'Marte Lunde')], recorded)).toEqual({ a: 'is 5' })
+})
+
 it('knows an outlay by the ID it had before it was corrected', () => {
   const wrong = {
     ...entry(1, 'outlay', -75),
