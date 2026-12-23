@@ -93,6 +93,11 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   } catch {
     throw new ApiError(0, 'unreachable')
   }
+  return answerOf(response, text) as T
+}
+
+/** What the server answered, or its refusal thrown. */
+function answerOf(response: Response, text: string): unknown {
   let answer: unknown
   try {
     answer = text ? JSON.parse(text) : undefined
@@ -104,10 +109,27 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     const { code } = (answer ?? {}) as { code?: string }
     throw new ApiError(response.status, code ?? 'internal')
   }
-  return answer as T
+  return answer
+}
+
+/** A file, whole. */
+async function file(path: string, signal: AbortSignal): Promise<Blob> {
+  let response: Response
+  let content: Blob
+  let refusal = ''
+  try {
+    response = await fetch(path, { signal })
+    content = await response.blob()
+    if (!response.ok) refusal = await content.text()
+  } catch {
+    throw new ApiError(0, 'unreachable')
+  }
+  if (!response.ok) answerOf(response, refusal)
+  return content
 }
 
 export const api = {
+  file,
   get: <T>(path: string) => request<T>('GET', path),
   post: <T = undefined>(path: string, body?: unknown) => request<T>('POST', path, body),
   put: <T = undefined>(path: string, body: unknown) => request<T>('PUT', path, body),

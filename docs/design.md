@@ -209,8 +209,12 @@ file that spreadsheets open.
 The first three are printed together as the accounts for the yearly meeting, with lines to sign. They have no names
 of those paid back. As in Årshjul, text that begins as a formula is defused in spreadsheets.
 
-Equity is not posted to: it is the opening balances and the results since. The auditor's ZIP, with all receipts, is
-to come with the closing of a year.
+Equity is not posted to: it is the opening balances and the results since.
+
+All of a year can be saved as one ZIP file, for the auditor, the archive and the next treasurer: the reports as CSV
+files, and each receipt named by its entry, as `Kvitteringer/FAU-142 Pizza.pdf`. The browser makes it, from the same
+rows as the reports, and stores the receipts as they are, as pictures and PDFs are compressed already. If one of
+them does not come, there is no file, rather than one that lacks something.
 
 ## Screens
 
@@ -258,7 +262,7 @@ not settled, but five years is a sensible rule regardless.
 2. Accounts, categories, activities, and entries with receipts and IDs.
 3. Outlays and payments, transfers, numbers, and transactions from the bank's file.
 4. Reports, and checking against the bank.
-5. Budget, closing a year, and the auditor's ZIP.
+5. Budget, and closing a year.
 6. Server setup with backups. Done, before 5.
 
 Later: a choice of organization, links to Årshjul, and fetching transactions through a licensed go-between.

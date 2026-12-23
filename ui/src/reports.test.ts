@@ -2,10 +2,12 @@ import { expect, it } from 'vitest'
 
 import {
   activitiesOf,
+  agree,
   balanceOf,
   csv,
   ledgersOf,
   postingRows,
+  receiptFiles,
   resultOf,
   type Report,
 } from './reports'
@@ -68,4 +70,34 @@ it('is written for spreadsheets, with no formulas', () => {
   expect(head).toBe('\ufeffID')
   expect(first).toBe(`FAU-1;2026-10-09;"'=1+1; ""a""";'-;1920 Brukskonto;;;1234,50`)
   expect(csv([[-50, -0]])).toBe('\ufeff-0,50;0,00\r\n')
+})
+
+it('names receipts by their entry, as any system takes it', () => {
+  const receipt = { id: 'a', name: 'IMG_1.jpg', mediaType: 'image/jpeg', size: 1 }
+  const several = [receipt, { ...receipt, id: 'b', mediaType: 'application/pdf' }]
+  const entries = [
+    { ...entry(12, 'expense', -100), description: 'Brus/is: "stor" 😀', receipts: several },
+    { ...entry(2, 'outlay', -100), description: 'ø'.repeat(200), receipts: [receipt] },
+    entry(3, 'income', 100),
+  ]
+  expect(receiptFiles(books, entries)).toEqual([
+    { id: 'a', size: 1, name: `FAU-2 ${'ø'.repeat(54)}.jpg` },
+    { id: 'a', size: 1, name: 'FAU-12 Brus-is- -stor- 😀.jpg' },
+    { id: 'b', size: 1, name: 'FAU-12 Brus-is- -stor- 😀 (2).pdf' },
+  ])
+})
+
+it('tells whether the sums are of the entries', () => {
+  const entries = [entry(1, 'expense', -100), entry(2, 'income', 900)]
+  const summed: Report = {
+    ...report,
+    categories: [
+      { category: 'sales', amount: 900, before: 5 },
+      { category: 'food', amount: -100, before: 0 },
+    ],
+    accounts: [{ account: 'bank', opening: 1_000, closing: 1_800 }],
+  }
+  expect(agree(summed, entries)).toBe(true)
+  expect(agree(summed, [...entries, entry(3, 'outlay', -50)])).toBe(false)
+  expect(agree(summed, entries.slice(1))).toBe(false)
 })

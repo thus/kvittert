@@ -1,35 +1,24 @@
 <script setup lang="ts">
-import { computed, watchEffect } from 'vue'
+import { computed, onUnmounted, ref, watchEffect } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-import { api } from '../api'
-import { idOf, loadBooks, usePath, yearName, type Entry } from '../books'
+import { api, signInAgain } from '../api'
+import { loadBooks, usePath, yearName, type Entry } from '../books'
 import AnnualAccounts from '../components/AnnualAccounts.vue'
 import GeneralLedger from '../components/GeneralLedger.vue'
 import JournalTable from '../components/JournalTable.vue'
 import LoadFailed from '../components/LoadFailed.vue'
 import YearField from '../components/YearField.vue'
 import { followFocus } from '../focus'
-import {
-  activitiesOf,
-  balanceOf,
-  csv,
-  download,
-  hasBefore,
-  isOver,
-  ledgersOf,
-  postingRows,
-  resultOf,
-  type Cell,
-  type Report,
-} from '../reports'
+import { download, isOver, type Report } from '../reports'
 import { useOrganization } from '../session'
 import { errorText, formatDay, t } from '../text'
+import { useAction } from '../useLoad'
 import { loadOfYear, useYear } from '../useYear'
+import { gatherYear, KINDS, sheetOf, yearFileName, type Kind } from '../yearFile'
+import { zip } from '../zip'
 
-/** The accounts of a year, to read, print and take to a spreadsheet. */
-const KINDS = ['accounts', 'ledger', 'journal'] as const
-type Kind = (typeof KINDS)[number]
+/** The accounts of a year, to read, print, take to a spreadsheet, and keep. */
 const organization = useOrganization()
 const route = useRoute()
 const router = useRouter()
@@ -65,85 +54,43 @@ const print = () => {
   window.print()
 }
 
-/** What is shown, as rows of a spreadsheet. */
-function cells(): Cell[][] {
-  const now = books.value
-  if (!now || !loaded.value) return []
-  const { report, entries } = loaded.value
-  const { list, entry } = t
-  if (kind.value === 'journal') {
-    const head = [list.id, list.day, list.text, t.report.party, t.report.account, list.activity]
-    return postingRows(now, entries, [...head, entry.debit, entry.credit])
-  }
-  if (kind.value === 'ledger') {
-    const head = [t.setting.number, t.report.account, list.id, list.day, list.text, list.activity]
-    return [
-      [...head, entry.debit, entry.credit, t.report.balanceAfter],
-      ...ledgersOf(now, report, entries).flatMap(({ of, opening, rows }): Cell[][] => [
-        [String(of.number), of.name, '', report.from, t.report.opening, '', '', '', opening],
-        ...rows.map(({ entry: each, activity, amount, balance }): Cell[] => [
-          String(of.number),
-          of.name,
-          idOf(now, each),
-          each.day,
-          each.description,
-          activity,
-          amount > 0 ? amount : '',
-          amount < 0 ? -amount : '',
-          balance,
-        ]),
-      ]),
-    ]
-  }
-  const result = resultOf(now, report)
-  const { assets, debt, equity } = balanceOf(now, report)
-  const texts = t.report
-  const before = (last: Cell) => (hasBefore(now, report) ? [last] : [])
-  return [
-    [texts.result, '', yearName(now, year.value), ...before(yearName(now, year.value - 1))],
-    ...(['income', 'expense'] as const).flatMap((of): Cell[][] => [
-      ...result[of].rows.map(({ category, amount, before: last }): Cell[] => [
-        String(category.number),
-        category.name,
-        amount,
-        ...before(last),
-      ]),
-      [
-        '',
-        of === 'income' ? texts.sumIncome : texts.sumExpense,
-        result[of].amount,
-        ...before(result[of].before),
-      ],
-    ]),
-    ['', texts.profit, result.amount, ...before(result.before)],
-    [],
-    [texts.balance, '', texts.start, isOver(now, report) ? texts.end : texts.now],
-    ...[...assets.rows, ...debt.rows].map(({ account, opening, closing }): Cell[] => [
-      String(account.number),
-      account.name,
-      opening,
-      closing,
-    ]),
-    ['', texts.sumAssets, assets.opening, assets.closing],
-    ['', texts.sumDebt, debt.opening, debt.closing],
-    ['', texts.equity, equity.opening, equity.closing],
-    [],
-    [texts.activities, '', texts.income, texts.expense, list.result],
-    ...activitiesOf(now, report).flatMap(({ name, rows, income, expenses }): Cell[][] => [
-      ['', name || t.activity.without, income, expenses, income + expenses],
-      ...rows.map(({ category, amount }): Cell[] => [
-        String(category.number),
-        category.name,
-        ...(category.kind === 'income' ? [amount, ''] : ['', amount]),
-        '',
-      ]),
-    ]),
-  ]
-}
 function save() {
-  if (!books.value) return
-  const name = `${t.report[kind.value]} ${yearName(books.value, year.value)}`
-  download(`${name.replace('/', '-')}.csv`, csv(cells()))
+  if (!books.value || !loaded.value) return
+  const sheet = sheetOf(kind.value, { books: books.value, year: year.value, ...loaded.value })
+  download(sheet.path, sheet.content)
+}
+
+const { busy: gathering, error: gatherError, run } = useAction()
+/** Of which year all is being saved, or was last. */
+const gathered = ref('')
+/** How many of the receipts have come. */
+const come = ref({ count: 0, all: 0 })
+/** What is told of it, but not each receipt, which would be much to hear. */
+const told = ref<() => string>()
+const left = new AbortController()
+onUnmounted(() => {
+  left.abort()
+})
+
+/** Saves all reports and receipts of the year shown as one file: all of it, or nothing. */
+async function saveAll() {
+  const { value: now } = books
+  if (!now || gathering.value) return
+  const of = year.value
+  const name = yearName(now, of)
+  gathered.value = name
+  come.value = { count: 0, all: 0 }
+  told.value = () => t.report.gathering(name)
+  const done = await run(async () => {
+    const files = await gatherYear(path, of, left.signal, (count, all) => {
+      come.value = { count, all }
+    })
+    const made = await zip(files, new Date())
+    if (!left.signal.aborted) download(yearFileName(organization?.name ?? t.app, name, 'zip'), made)
+  })
+  if (left.signal.aborted) return
+  told.value = done ? () => t.report.allSaved(name) : undefined
+  signInAgain(gatherError.value)
 }
 </script>
 
@@ -174,9 +121,25 @@ function save() {
         <button type="button" class="btn" :disabled="!loaded" @click="print">
           {{ t.report.print }}
         </button>
+        <button
+          type="button"
+          class="btn"
+          :disabled="!loaded && !gathering"
+          :aria-disabled="gathering"
+          @click="saveAll"
+        >
+          {{ t.report.all }}
+        </button>
       </div>
     </div>
     <p v-if="failed" class="notice bad screen" role="alert">{{ errorText(failed) }}</p>
+    <p v-if="gatherError" class="notice bad screen" role="alert">
+      {{ t.report.allFailed(gathered) }} {{ errorText(gatherError) }}
+    </p>
+    <p :class="told ? 'quiet screen' : 'sr-only'">
+      <span role="status">{{ told?.() }}</span>
+      {{ gathering && come.all > 0 ? t.report.fetched(come.count, come.all) : '' }}
+    </p>
     <template v-if="loaded">
       <div>
         <p class="quiet">{{ organization?.name }}</p>

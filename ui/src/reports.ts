@@ -109,6 +109,19 @@ export function activitiesOf(books: Books, report: Report): OfActivity[] {
   )
 }
 
+/** Whether `report` sums up `entries`, those of its year, rather than others recorded meanwhile. */
+export function agree(report: Report, entries: Entry[]): boolean {
+  const left = new Map<string, number>()
+  const add = (id: string, amount: number) => left.set(id, (left.get(id) ?? 0) + amount)
+  for (const { account, opening, closing } of report.accounts) add(account, closing - opening)
+  // Which are the other way there.
+  for (const { category, amount } of report.categories) add(category, -amount)
+  for (const { account, category, amount } of entries.flatMap(({ postings }) => postings)) {
+    add(account ?? category ?? '', -amount)
+  }
+  return [...left.values()].every((amount) => amount === 0)
+}
+
 export interface LedgerRow {
   entry: Entry
   activity: string
@@ -197,11 +210,40 @@ export function csv(rows: Cell[][]): string {
   return `\ufeff${rows.map((row) => row.map(cell).join(';')).join('\r\n')}\r\n`
 }
 
-export function download(name: string, text: string): void {
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }))
+/** `text` as the name of a file, on any system: some take 255 bytes, and Windows none of these. */
+export const fileName = (text: string) =>
+  Array.from(text.replace(/[<>:"/\\|?*\p{Cc}]/gu, '-'))
+    .slice(0, 60)
+    .join('')
+    .replace(/[. ]+$/, '')
+
+const ENDINGS: Record<string, string> = {
+  'application/pdf': 'pdf',
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+}
+
+/** The receipts of `entries`, each with a name by its entry, as "FAU-142 Pizza (2).pdf". */
+export const receiptFiles = (books: Books, entries: Entry[]) =>
+  [...entries]
+    .sort((a, b) => a.number - b.number)
+    .flatMap((entry) =>
+      entry.receipts.map(({ id, mediaType, size }, at) => {
+        const name = fileName(`${idOf(books, entry)} ${entry.description}`)
+        const nth = at === 0 ? '' : ` (${String(at + 1)})`
+        return { id, size, name: `${name}${nth}.${ENDINGS[mediaType] ?? 'bin'}` }
+      }),
+    )
+
+export function download(name: string, content: Blob): void {
+  const url = URL.createObjectURL(content)
   const link = document.createElement('a')
   link.href = url
   link.download = name
   link.click()
-  URL.revokeObjectURL(url)
+  // Not at once: some browsers have only begun to read it.
+  setTimeout(() => {
+    URL.revokeObjectURL(url)
+  }, 60_000)
 }

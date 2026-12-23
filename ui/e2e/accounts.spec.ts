@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises'
+
 import { expect, test, type Page } from '@playwright/test'
 
 import {
@@ -214,6 +216,60 @@ test('records what an activity brings in, and finds it again', async ({ page }) 
   await page.getByLabel('Søk').fill('finnes ikke')
   await page.getByRole('button', { name: 'Vis alle' }).click()
   await expect(page.getByRole('link', { name: `Kiosk ${run}` })).toBeVisible()
+})
+
+test('saves a whole year, with its receipts, as one file', async ({ page }) => {
+  await page.goto('/reports')
+  const all = page.getByRole('button', { name: 'Alt med kvitteringer' })
+  // All of it or nothing, with what the server said.
+  let saves = 0
+  page.on('download', () => saves++)
+  await page.route('**/receipts/*', (route) => route.fulfill({ status: 502, body: '<h1>' }))
+  await all.click()
+  await expect(page.getByRole('alert')).toHaveText(
+    'Filen med alt for 2026/27 ble ikke laget. Serveren svarer ikke. Prøv igjen.',
+  )
+  await expectSound(page)
+  await page.unroute('**/receipts/*')
+
+  // Not once one has gone elsewhere, where what is on its way is dropped.
+  let go = () => {}
+  const held = new Promise<void>((resolve) => {
+    go = resolve
+  })
+  await page.route('**/receipts/*', async (route) => {
+    await held
+    await route.continue().catch(() => undefined)
+  })
+  await all.click()
+  await expect(
+    page.getByText(/^Lager en fil med alt for 2026\/27\. 0 av \d+ kvitteringer/),
+  ).toBeVisible()
+  await expect(all).toHaveAttribute('aria-disabled', 'true')
+  await expectSound(page)
+  const dropped = page.waitForEvent('requestfailed')
+  await banner(page).getByRole('link', { name: 'Bilag' }).click()
+  await dropped
+  await banner(page).getByRole('link', { name: 'Rapporter' }).click()
+
+  // The whole of it, also as another report is looked at meanwhile.
+  await all.click()
+  await expect(page.getByText(/0 av \d+ kvitteringer/)).toBeVisible()
+  await page.getByRole('button', { name: 'Journal' }).click()
+  const saving = page.waitForEvent('download')
+  go()
+  const saved = await saving
+  expect(saved.suggestedFilename()).toBe('FAU Solbakken 2026-27.zip')
+  await expect(page.getByRole('status')).toHaveText('Filen med alt for 2026/27 er lastet ned.')
+  expect(saves).toBe(1)
+  const file = await readFile(await saved.path())
+  for (const name of ['Årsregnskap', 'Hovedbok', 'Journal']) {
+    expect(file.includes(`${name} 2026-27.csv`)).toBe(true)
+  }
+  expect(file.toString('utf8')).toMatch(new RegExp(`Kvitteringer/FAU-\\d+ ${sausages}\\.png`))
+  // As it was uploaded.
+  expect(file.includes(PNG)).toBe(true)
+  expect(file.subarray(0, 4).toString()).toBe('PK\x03\x04')
 })
 
 test('does not take what was changed for what was recorded', async ({ page }) => {
