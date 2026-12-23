@@ -88,8 +88,8 @@ export const nb = {
     already_linked: 'Transaksjonen er ført eller lagt til side i mellomtiden.',
     not_as_bank: 'Bilaget må ha samme beløp og konto som transaksjonen i banken.',
     lines_recorded: 'Noen av transaksjonene fra filen er ført, så den kan ikke angres.',
-    category_used:
-      'Kategorien er tatt i bruk, så den kan ikke slettes. Du kan merke den som ikke lenger i bruk.',
+    item_used:
+      'Dette er tatt i bruk, så det kan ikke slettes. Du kan merke det som ikke lenger i bruk.',
     in_use:
       'Dette kan ikke endres etter at det første bilaget eller den første bankfilen er lagt inn.',
     not_a_prefix: 'Bruk 1 til 8 bokstaver fra A til Z, eller tall.',

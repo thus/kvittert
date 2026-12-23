@@ -78,8 +78,8 @@ const numberHint = computed(() => {
   return t.setting.numberHints[owed ? 'owed' : 'account']
 })
 const opening = ref(writeAmount(account?.opening ?? 0))
-/** Whether it is a category that can still be deleted. */
-const unused = what.of === 'categories' && what.item?.used === false
+/** Whether it can still be deleted. */
+const unused = what.item?.used === false
 const day = ref(what.of === 'activities' ? (what.item?.day ?? '') : '')
 const inUse = ref(!what.item?.closed)
 

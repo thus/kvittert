@@ -8,3 +8,14 @@ export function takeRecorded(): string | undefined {
   recorded = undefined
   return id
 }
+
+/** The name of what has just been deleted, whose page is gone, for the one that comes after. */
+let deleted: string | undefined
+export const noteDeleted = (name: string) => {
+  deleted = name
+}
+export function takeDeleted(): string | undefined {
+  const name = deleted
+  deleted = undefined
+  return name
+}

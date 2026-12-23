@@ -100,9 +100,9 @@ wrong one is reversed and the right one recorded, together, and the receipts are
 undo it only, with a reason. A reversal is an entry with an ID of its own, on the same day as what it undoes, so
 that nothing is left of it in any year or activity. Receipts can be added to an entry later, but not removed.
 
-Accounts and categories are closed rather than deleted, but for a category that nothing was ever recorded with.
-An opening balance can be corrected, which is logged. What IDs begin with, and the first day of the accounts,
-are settled once something is recorded.
+Accounts, categories and activities are closed rather than deleted, but for those that nothing is of: no entry,
+also not one that is reversed, and no file from the bank. An opening balance can be corrected, which is logged.
+What IDs begin with, and the first day of the accounts, are settled once something is recorded.
 
 A paid outlay can be corrected as long as it is still an outlay of the same amount: the payment then is of the new
 one. For anything else, the payment is reversed first. No payment is from before the purchase.

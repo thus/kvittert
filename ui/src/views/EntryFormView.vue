@@ -88,7 +88,8 @@ const part = (amount = ''): Part => ({
   key: ++keys,
   amount,
   category: '',
-  activity: asked('activity'),
+  // One that is deleted meanwhile is none.
+  activity: books.value?.activities.find((each) => each.id === asked('activity'))?.id ?? '',
 })
 interface Draft {
   kind: NewKind

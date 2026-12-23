@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, useId, watchEffect } from 'vue'
+import { useRouter } from 'vue-router'
 
 import { api } from '../api'
 import { loadBooks, numbered, usePath, type Entry } from '../books'
@@ -9,6 +10,7 @@ import LoadFailed from '../components/LoadFailed.vue'
 import YearField from '../components/YearField.vue'
 import { followFocus } from '../focus'
 import { formatAmount } from '../money'
+import { noteDeleted } from '../recorded'
 import { activitiesOf, type Report } from '../reports'
 import { useOrganization } from '../session'
 import { errorText, formatDay, t } from '../text'
@@ -19,6 +21,7 @@ import NotFoundView from './NotFoundView.vue'
 const { id: activityId } = defineProps<{ id: string }>()
 const treasurer = useOrganization()?.treasurer === true
 const path = usePath()
+const router = useRouter()
 const id = useId()
 const { data: books, error: booksError, reload: reloadBooks } = loadBooks()
 const year = useYear(books)
@@ -47,6 +50,11 @@ const sums = computed(() =>
     ? activitiesOf(books.value, loaded.value.report).find((each) => each.id === activityId)
     : undefined,
 )
+/** To the others, as this one is deleted. */
+async function leave(name: string) {
+  noteDeleted(name)
+  await router.replace(`/activities?year=${String(year.value)}`)
+}
 const ofIt = (entry: Entry) => entry.lines.filter((line) => line.activity === activityId)
 const entries = computed(() =>
   (loaded.value?.entries ?? []).filter((each) => ofIt(each).length > 0),
@@ -122,6 +130,7 @@ const part = (entry: Entry) => ofIt(entry).reduce((sum, { amount }) => sum + amo
       v-if="editing"
       :what="{ of: 'activities', item: activity }"
       @saved="reloadBooks"
+      @deleted="leave"
       @close="editing = false"
     />
   </main>

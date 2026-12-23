@@ -29,7 +29,7 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/organizations/{organization}/accounts", post(make_account))
         .route(
             "/organizations/{organization}/accounts/{id}",
-            put(change_account),
+            put(change_account).delete(delete_account),
         )
         .route(
             "/organizations/{organization}/categories",
@@ -45,7 +45,7 @@ pub(super) fn routes() -> Router<AppState> {
         )
         .route(
             "/organizations/{organization}/activities/{id}",
-            put(change_activity),
+            put(change_activity).delete(delete_activity),
         )
 }
 
@@ -117,6 +117,9 @@ struct Account {
     bank_number: Option<String>,
     opening: i64,
     closed: bool,
+    /// Whether anything is of it, or it is what is owed, so that it cannot be
+    /// deleted.
+    used: bool,
     balance: i64,
 }
 
@@ -138,6 +141,27 @@ struct Activity {
     /// If it is of one.
     day: Option<Date>,
     closed: bool,
+    /// Whether anything is recorded with it, so that it cannot be deleted.
+    used: bool,
+}
+
+/// Whether something is of the account `a`, the category `c` or the activity
+/// `v`, in SQL. What was reversed counts too, as it is kept.
+macro_rules! used {
+    (accounts) => {
+        "(a.kind = 'owed'
+          or exists (select from postings p where p.account_id = a.id)
+          or exists (select from entries e
+                     where e.organization_id = a.organization_id and e.pay_from = a.id)
+          or exists (select from bank_imports b
+                     where b.organization_id = a.organization_id and b.account_id = a.id))"
+    };
+    (categories) => {
+        "exists (select from postings p where p.category_id = c.id)"
+    };
+    (activities) => {
+        "exists (select from postings p where p.activity_id = v.id)"
+    };
 }
 
 /// All of it but the entries, for everyone who has access.
@@ -158,30 +182,33 @@ async fn books(State(state): State<AppState>, by: Member) -> Result<Json<Books>>
     .bind(by.organization)
     .fetch_one(&state.db)
     .await?;
-    let accounts = sqlx::query_as(
-        "select a.id, a.number, a.kind, a.name, a.bank_number, a.opening, a.closed,
+    let accounts = sqlx::query_as(concat!(
+        "select a.id, a.number, a.kind, a.name, a.bank_number, a.opening, a.closed, ",
+        used!(accounts),
+        " as used,
                   (a.opening + coalesce(sum(p.amount), 0))::bigint as balance
            from accounts a left join postings p on p.account_id = a.id
            where a.organization_id = $1
            group by a.id
-           order by a.number",
-    )
+           order by a.number"
+    ))
     .bind(by.organization)
     .fetch_all(&state.db)
     .await?;
-    let categories = sqlx::query_as(
-        "select id, number, kind, name, closed,
-                exists (select from postings p where p.category_id = c.id) as used
-         from categories c where organization_id = $1
-         order by number",
-    )
+    let categories = sqlx::query_as(concat!(
+        "select id, number, kind, name, closed, ",
+        used!(categories),
+        " as used from categories c where organization_id = $1 order by number"
+    ))
     .bind(by.organization)
     .fetch_all(&state.db)
     .await?;
-    let activities = sqlx::query_as(
-        r#"select id, name, day, closed from activities where organization_id = $1
-           order by day desc nulls first, name collate "nb-x-icu", id"#,
-    )
+    let activities = sqlx::query_as(concat!(
+        "select id, name, day, closed, ",
+        used!(activities),
+        r#" as used from activities v where organization_id = $1
+                order by day desc nulls first, name collate "nb-x-icu", id"#
+    ))
     .bind(by.organization)
     .fetch_all(&state.db)
     .await?;
@@ -334,6 +361,33 @@ async fn done(
     Ok(Json(Made { id }))
 }
 
+/// Deletes `id`, unless something is of it, with SQL that tells whether there
+/// is, and that deletes it and tells what it was. Nothing is recorded in
+/// between, as changes wait for each other.
+async fn delete_unused(
+    state: &AppState,
+    by: &Treasurer,
+    id: Uuid,
+    (used, delete): (&'static str, &'static str),
+    kind: Kind,
+) -> Result<Json<Made>> {
+    let mut tx = begin(state, by).await?;
+    let used: Option<bool> = sqlx::query_scalar(used)
+        .bind(by.organization)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if used.ok_or(Error::NotFound)? {
+        return Err(Error::Conflict("item_used"));
+    }
+    let was: serde_json::Value = sqlx::query_scalar(delete)
+        .bind(by.organization)
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    done(tx, by, Some(id), kind, was).await
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct NewAccount {
@@ -434,6 +488,22 @@ async fn change_account(
     done(tx, &by, id, Kind::AccountChanged, detail).await
 }
 
+async fn delete_account(
+    State(state): State<AppState>,
+    by: Treasurer,
+    Path(Item { id }): Path<Item>,
+) -> Result<Json<Made>> {
+    let used = concat!(
+        "select ",
+        used!(accounts),
+        " from accounts a where organization_id = $1 and id = $2"
+    );
+    let delete = "delete from accounts a where organization_id = $1 and id = $2
+                  returning jsonb_build_object('number', number, 'kind', kind, 'name', name,
+                      'bankNumber', bank_number, 'opening', opening, 'closed', closed)";
+    delete_unused(&state, &by, id, (used, delete), Kind::AccountDeleted).await
+}
+
 #[derive(Deserialize)]
 struct NewCategory {
     number: i16,
@@ -505,40 +575,20 @@ async fn change_category(
     done(tx, &by, id, Kind::CategoryChanged, detail).await
 }
 
-/// Deletes one that nothing is recorded with. What was reversed counts too, as
-/// it is kept. Nothing is recorded meanwhile, as changes wait for each other.
 async fn delete_category(
     State(state): State<AppState>,
     by: Treasurer,
     Path(Item { id }): Path<Item>,
 ) -> Result<Json<Made>> {
-    let mut tx = begin(&state, &by).await?;
-    let deleted: Option<(i16, Direction, String)> = sqlx::query_as(
-        "delete from categories c
-         where organization_id = $1 and id = $2
-             and not exists (select from postings p where p.category_id = c.id)
-         returning number, kind, name",
-    )
-    .bind(by.organization)
-    .bind(id)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some((number, kind, name)) = deleted else {
-        let used: bool = sqlx::query_scalar(
-            "select exists (select from categories where organization_id = $1 and id = $2)",
-        )
-        .bind(by.organization)
-        .bind(id)
-        .fetch_one(&mut *tx)
-        .await?;
-        return Err(if used {
-            Error::Conflict("category_used")
-        } else {
-            Error::NotFound
-        });
-    };
-    let detail = json!({ "number": number, "kind": kind, "name": name });
-    done(tx, &by, Some(id), Kind::CategoryDeleted, detail).await
+    let used = concat!(
+        "select ",
+        used!(categories),
+        " from categories c where organization_id = $1 and id = $2"
+    );
+    let delete = "delete from categories c where organization_id = $1 and id = $2
+                  returning jsonb_build_object('number', number, 'kind', kind, 'name', name,
+                      'closed', closed)";
+    delete_unused(&state, &by, id, (used, delete), Kind::CategoryDeleted).await
 }
 
 #[derive(Deserialize)]
@@ -636,4 +686,19 @@ async fn change_activity(
         check_other_activity(&mut tx, by.organization, &new, id).await?;
     }
     done(tx, &by, id, Kind::ActivityChanged, detail).await
+}
+
+async fn delete_activity(
+    State(state): State<AppState>,
+    by: Treasurer,
+    Path(Item { id }): Path<Item>,
+) -> Result<Json<Made>> {
+    let used = concat!(
+        "select ",
+        used!(activities),
+        " from activities v where organization_id = $1 and id = $2"
+    );
+    let delete = "delete from activities v where organization_id = $1 and id = $2
+                  returning jsonb_build_object('name', name, 'day', day, 'closed', closed)";
+    delete_unused(&state, &by, id, (used, delete), Kind::ActivityDeleted).await
 }

@@ -29,11 +29,13 @@ fn changes(path: &str) -> Vec<(Method, String)> {
         (Method::PUT, "settings".to_owned()),
         (Method::POST, "accounts".to_owned()),
         (Method::PUT, format!("accounts/{id}")),
+        (Method::DELETE, format!("accounts/{id}")),
         (Method::POST, "categories".to_owned()),
         (Method::PUT, format!("categories/{id}")),
         (Method::DELETE, format!("categories/{id}")),
         (Method::POST, "activities".to_owned()),
         (Method::PUT, format!("activities/{id}")),
+        (Method::DELETE, format!("activities/{id}")),
         (Method::POST, "entries".to_owned()),
         (Method::POST, format!("entries/{id}/reversal")),
         (Method::POST, format!("entries/{id}/receipts")),
@@ -451,10 +453,16 @@ async fn an_entry_that_makes_no_sense_is_refused() {
         .await;
         let category = their("categories", json!({"number": 4010, "kind": "expense", "name": "Deres"})).await;
         let event = their("activities", json!({"name": "Deres", "day": "2026-10-10"})).await;
-        // Nor can it be deleted from here.
-        app.delete(&books.kari, &format!("{}/categories/{category}", books.path))
-            .await
-            .refused(404, "not_found");
+        // Nor can they be deleted from here.
+        for (what, id) in [
+            ("accounts", &account),
+            ("categories", &category),
+            ("activities", &event),
+        ] {
+            app.delete(&books.kari, &format!("{}/{what}/{id}", books.path))
+                .await
+                .refused(404, "not_found");
+        }
         let upload = Request::post(format!("{other}/receipts?name=a.pdf"))
             .header(header::COOKIE, &books.ada.0)
             .header(REQUEST_HEADER, "1")
@@ -566,7 +574,7 @@ async fn a_category_can_be_deleted_until_it_is_used() {
             used().await,
             [(json!(3010), json!(false)), (json!(4010), json!(true))]
         );
-        delete(&books.food).await.refused(409, "category_used");
+        delete(&books.food).await.refused(409, "item_used");
         // Not as it is reversed either, as both are kept.
         books
             .post(
@@ -575,7 +583,7 @@ async fn a_category_can_be_deleted_until_it_is_used() {
             )
             .await
             .ok();
-        delete(&books.food).await.refused(409, "category_used");
+        delete(&books.food).await.refused(409, "item_used");
         delete(&books.sales).await.ok();
         assert_eq!(used().await, [(json!(4010), json!(true))]);
         delete(&books.sales).await.refused(404, "not_found");
@@ -594,6 +602,96 @@ async fn a_category_can_be_deleted_until_it_is_used() {
             json!([{"category": books.sales, "activity": null, "amount": 100}]),
         );
         assert_eq!(books.post("entries", gone).await.status, 422);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_account_or_activity_can_be_deleted_until_it_is_used() {
+    with_app(async |app| {
+        let books = Books::new(app).await;
+        let delete = async |what: &str, id: &str| {
+            let path = format!("{}/{what}/{id}", books.path);
+            app.delete(&books.kari, &path).await
+        };
+        let make = async |what: &str, new: Value| {
+            let made = books.post(what, new).await.ok().json();
+            made["id"].as_str().unwrap().to_owned()
+        };
+        let account = async |number: i16| {
+            let new =
+                json!({"number": number, "kind": "bank", "name": number.to_string(), "opening": 5});
+            make("accounts", new).await
+        };
+        // Whether each is told to be used, by its number.
+        let used = async |number: i16| {
+            let all = books.get("books").await["accounts"].clone();
+            let all = all.as_array().unwrap();
+            let found = all.iter().find(|each| each["number"] == number);
+            found.map(|each| each["used"] == true)
+        };
+
+        let spare = account(1930).await;
+        assert_eq!(used(1930).await, Some(false));
+        delete("accounts", &spare).await.ok();
+        assert_eq!(used(1930).await, None);
+        delete("accounts", &spare).await.refused(404, "not_found");
+        let told: Value =
+            sqlx::query_scalar("select detail from changes where kind = 'account_deleted'")
+                .fetch_one(&app.db)
+                .await
+                .unwrap();
+        assert_eq!(
+            told,
+            json!({"id": spare, "number": 1930, "kind": "bank", "name": "1930",
+                   "bankNumber": null, "opening": 5, "closed": false})
+        );
+
+        // What is owed is always there.
+        let all = books.get("books").await["accounts"].clone();
+        let owed = all
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|each| each["kind"] == "owed");
+        let owed = owed.unwrap()["id"].as_str().unwrap().to_owned();
+        delete("accounts", &owed).await.refused(409, "item_used");
+
+        // One that an outlay is only to be paid from, one with a file from the
+        // bank until that is undone, and one with an entry.
+        let paying = account(1931).await;
+        let outlay = with(books.expense(100), "kind", json!("outlay"));
+        books.record(with(outlay, "account", json!(paying))).await;
+        let imported = account(1932).await;
+        let line = json!({"day": "2026-10-09", "description": "Kiwi", "amount": -75});
+        let file = json!({"account": imported, "file": "dnb.csv", "lines": [line]});
+        books.post("bank", file).await.ok();
+        for (number, id) in [(1931, &paying), (1932, &imported), (1920, &books.bank)] {
+            if number == 1920 {
+                books.record(books.expense(100)).await;
+            }
+            assert_eq!(used(number).await, Some(true), "{number}");
+            delete("accounts", id).await.refused(409, "item_used");
+        }
+        let import = books.get("bank").await["imports"][0]["id"].clone();
+        let import = import.as_str().unwrap();
+        delete("bank/imports", import).await.ok();
+        delete("accounts", &imported).await.ok();
+
+        let club = make("activities", json!({"name": "Fredagsklubb", "day": null})).await;
+        let activities = async || {
+            let all = books.get("books").await["activities"].clone();
+            let all = all.as_array().unwrap().clone();
+            all.into_iter()
+                .map(|each| (each["id"].clone(), each["used"].clone()))
+                .collect::<Vec<_>>()
+        };
+        assert!(activities().await.contains(&(json!(club), json!(false))));
+        delete("activities", &club).await.ok();
+        delete("activities", &books.fair)
+            .await
+            .refused(409, "item_used");
+        assert_eq!(activities().await, [(json!(books.fair), json!(true))]);
     })
     .await;
 }

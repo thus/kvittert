@@ -21,13 +21,15 @@ const { data: books, error, reload } = loadBooks()
 followFocus(() => books.value !== undefined || !treasurer)
 const editing = ref<Item>()
 const heading = useTemplateRef<HTMLElement>('heading')
+const accountsHeading = useTemplateRef<HTMLElement>('accountsHeading')
 watchEffect(() => {
   if (treasurer) document.title = `${t.settings} - ${t.app}`
 })
 const KINDS: readonly Direction[] = ['income', 'expense']
 
 /** What was deleted last. */
-const deleted = ref<() => string>()
+type Kept = 'accounts' | 'categories'
+const deleted = ref<{ of: Kept; name: string }>()
 const { busy: adding, error: addError, run: runAdd } = useAction()
 /** Names most have use for, to begin with, apart from those there are. */
 const common = computed(() =>
@@ -64,11 +66,12 @@ async function addCommon() {
   await nextTick()
   heading.value?.focus()
 }
-async function tellDeleted(name: string) {
-  deleted.value = () => t.setting.deleted(name)
+async function tellDeleted(of: Kept, name: string) {
+  deleted.value = { of, name }
   await reload()
   // What opened the dialog is gone.
-  heading.value?.focus()
+  const above = of === 'accounts' ? accountsHeading : heading
+  above.value?.focus()
 }
 watch(editing, (now) => {
   if (now) deleted.value = undefined
@@ -106,12 +109,15 @@ async function set() {
     <h1>{{ t.settings }}</h1>
     <section class="stack tight" :aria-labelledby="`${id}-accounts`">
       <div class="title">
-        <h2 :id="`${id}-accounts`">{{ t.setting.accounts }}</h2>
+        <h2 :id="`${id}-accounts`" ref="accountsHeading" tabindex="-1">{{ t.setting.accounts }}</h2>
         <button type="button" class="btn small" @click="editing = { of: 'accounts' }">
           {{ t.setting.newAccount }}
         </button>
       </div>
       <p class="hint">{{ t.setting.accountsHint }}</p>
+      <p role="status" :class="deleted?.of === 'accounts' ? 'notice' : 'sr-only'">
+        {{ deleted?.of === 'accounts' ? t.setting.deleted(deleted.name) : '' }}
+      </p>
       <p v-if="moneyIn(books).length === 0" class="empty">{{ t.setting.noAccounts }}</p>
       <ul v-if="books.accounts.length > 0" class="list">
         <li v-for="account in books.accounts" :key="account.id">
@@ -143,7 +149,9 @@ async function set() {
 
     <section class="stack tight" :aria-labelledby="`${id}-categories`">
       <h2 :id="`${id}-categories`" ref="heading" tabindex="-1">{{ t.setting.categories }}</h2>
-      <p role="status" :class="deleted ? 'notice' : 'sr-only'">{{ deleted?.() }}</p>
+      <p role="status" :class="deleted?.of === 'categories' ? 'notice' : 'sr-only'">
+        {{ deleted?.of === 'categories' ? t.setting.deleted(deleted.name) : '' }}
+      </p>
       <p v-if="addError" class="notice bad" role="alert">{{ errorText(addError) }}</p>
       <div v-if="offered" class="empty row">
         {{ books.categories.length === 0 ? t.setting.noCategories : '' }}
@@ -236,7 +244,7 @@ async function set() {
       v-if="editing"
       :what="editing"
       @saved="reload"
-      @deleted="tellDeleted"
+      @deleted="(name) => tellDeleted(editing?.of === 'accounts' ? 'accounts' : 'categories', name)"
       @close="editing = undefined"
     />
   </main>

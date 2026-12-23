@@ -150,6 +150,53 @@ test('records an expense with its receipt, split in two', async ({ page }) => {
   await expectSound(page)
 })
 
+test('deletes an account and an activity that nothing is of', async ({ page }) => {
+  await goTo(page, 'Oppsett')
+  const spare = `Reserve ${run}`
+  await page.getByRole('button', { name: 'Ny konto' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Navn').fill(spare)
+  await dialog.getByRole('button', { name: 'Lagre' }).click()
+  await page.getByRole('button', { name: `Endre ${spare}` }).click()
+  await dialog.getByRole('button', { name: 'Slett' }).click()
+  await expect(page.getByText(`${spare} er slettet.`)).toBeVisible()
+  await expect(page.getByRole('button', { name: `Endre ${spare}` })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Kontoer' })).toBeFocused()
+  await expectSound(page)
+  for (const kept of [bank, 'Skyldige utlegg']) {
+    await page.getByRole('button', { name: `Endre ${kept}` }).click()
+    await expect(dialog.getByRole('button', { name: 'Lagre' })).toBeVisible()
+    await expect(dialog.getByRole('button', { name: 'Slett' })).toHaveCount(0)
+    await dialog.getByRole('button', { name: 'Avbryt' }).click()
+  }
+
+  await goTo(page, 'Aktiviteter')
+  const trip = `Tur ${run}`
+  await page.getByRole('button', { name: 'Ny aktivitet' }).click()
+  await dialog.getByLabel('Navn').fill(trip)
+  await dialog.getByRole('button', { name: 'Lagre' }).click()
+  await page.getByRole('link', { name: trip }).click()
+  const toRecord = await page.getByRole('link', { name: 'Nytt utlegg' }).getAttribute('href')
+  await page.getByRole('button', { name: `Endre ${trip}` }).click()
+  await dialog.getByRole('button', { name: 'Slett' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Aktiviteter' })).toBeVisible()
+  await expect(page.getByRole('status')).toHaveText(`${trip} er slettet.`)
+  await expect(page.getByRole('link', { name: trip })).toHaveCount(0)
+  await expectSound(page)
+  // Not told of once one goes on, nor chosen where it was linked to.
+  await page.getByRole('button', { name: 'Ny aktivitet' }).click()
+  await dialog.getByRole('button', { name: 'Avbryt' }).click()
+  await expect(page.getByRole('status')).toHaveCount(0)
+  await page.goto(toRecord ?? '')
+  await expect(page.getByLabel('Aktivitet')).toHaveValue('')
+  await expect(page.getByLabel('Aktivitet').locator('option:checked')).toHaveCount(1)
+  await goTo(page, 'Aktiviteter')
+  await page.getByRole('link', { name: fair }).click()
+  await page.getByRole('button', { name: `Endre ${fair}` }).click()
+  await expect(dialog.getByRole('button', { name: 'Lagre' })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Slett' })).toHaveCount(0)
+})
+
 test('keeps a category that is used', async ({ page }) => {
   await goTo(page, 'Oppsett')
   await page.getByRole('button', { name: 'Endre Mat og drikke' }).click()

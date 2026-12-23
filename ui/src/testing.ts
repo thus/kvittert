@@ -19,7 +19,7 @@ export const books: Books = {
     { id: 'sales', number: 3010, kind: 'income', name: 'Kiosk', closed: false, used: true },
     { id: 'food', number: 4010, kind: 'expense', name: 'Mat', closed: false, used: true },
   ],
-  activities: [{ id: 'club', name: 'Fredagsklubb', day: null, closed: false }],
+  activities: [{ id: 'club', name: 'Fredagsklubb', day: null, closed: false, used: true }],
 }
 
 function account(
@@ -28,7 +28,17 @@ function account(
   kind: Books['accounts'][number]['kind'],
   name: string,
 ) {
-  return { id, number, kind, name, bankNumber: null, opening: 0, closed: false, balance: 0 }
+  return {
+    id,
+    number,
+    kind,
+    name,
+    bankNumber: null,
+    opening: 0,
+    closed: false,
+    used: true,
+    balance: 0,
+  }
 }
 
 /** An entry of `kind`, of `total` on the account, for food or sales. */

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, useId, watchEffect } from 'vue'
+import { computed, ref, useId, watch, watchEffect } from 'vue'
 
 import { api } from '../api'
 import { loadBooks, usePath, yearOf, type Activity } from '../books'
@@ -8,6 +8,7 @@ import ItemDialog, { type Item } from '../components/ItemDialog.vue'
 import LoadFailed from '../components/LoadFailed.vue'
 import YearField from '../components/YearField.vue'
 import { followFocus } from '../focus'
+import { takeDeleted } from '../recorded'
 import { activitiesOf, type Report } from '../reports'
 import { useOrganization } from '../session'
 import { errorText, formatDay, t } from '../text'
@@ -28,6 +29,10 @@ const {
 const failed = computed(() => booksError.value ?? reportError.value)
 followFocus(() => books.value !== undefined && begun.value)
 const editing = ref<Item>()
+const deleted = ref(takeDeleted())
+watch(editing, () => {
+  deleted.value = undefined
+})
 watchEffect(() => {
   document.title = `${t.activities} - ${t.app}`
 })
@@ -66,6 +71,7 @@ const without = computed(() => sumOf(''))
       </button>
     </div>
     <p v-if="failed" class="notice bad" role="alert">{{ errorText(failed) }}</p>
+    <p v-if="deleted" class="notice" role="status">{{ t.setting.deleted(deleted) }}</p>
     <p v-if="books.activities.length === 0" class="empty">{{ t.activity.none }}</p>
     <template v-else>
       <YearField v-model="year" :books="books" />

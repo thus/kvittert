@@ -23,6 +23,8 @@ export interface Account {
   opening: number
   /** No longer offered for new entries. */
   closed: boolean
+  /** Whether anything is of it, or it is what is owed, so that it cannot be deleted. */
+  used: boolean
   balance: number
 }
 
@@ -43,6 +45,8 @@ export interface Activity {
   /** If it is of one. */
   day: string | null
   closed: boolean
+  /** Whether anything is recorded with it, so that it cannot be deleted. */
+  used: boolean
 }
 
 export interface Books {
