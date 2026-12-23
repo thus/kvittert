@@ -25,7 +25,7 @@ export type Item =
   | { of: 'categories'; kind: Direction; item?: Category }
   | { of: 'activities'; item?: Activity }
 const { what } = defineProps<{ what: Item }>()
-const emit = defineEmits<{ close: []; saved: [] }>()
+const emit = defineEmits<{ close: []; saved: []; deleted: [name: string] }>()
 
 const id = useId()
 const path = `${usePath()}/${what.of}`
@@ -78,6 +78,8 @@ const numberHint = computed(() => {
   return t.setting.numberHints[owed ? 'owed' : 'account']
 })
 const opening = ref(writeAmount(account?.opening ?? 0))
+/** Whether it is a category that can still be deleted. */
+const unused = what.of === 'categories' && what.item?.used === false
 const day = ref(what.of === 'activities' ? (what.item?.day ?? '') : '')
 const inUse = ref(!what.item?.closed)
 
@@ -137,6 +139,22 @@ async function save() {
   else if (wrongOpening.value) openingField.value?.focus()
   else if (wrongNumber.value) numberField.value?.focus()
   else if (wrongBankNumber.value) bankNumberField.value?.focus()
+}
+
+async function remove() {
+  const { item } = what
+  if (!item) return
+  const ok = await run(async () => {
+    try {
+      await api.delete(`${path}/${item.id}`)
+    } catch (thrown) {
+      // Gone already, as by another try whose answer never came.
+      if (!(thrown instanceof ApiError && thrown.status === 404)) throw thrown
+    }
+  })
+  if (!ok) return
+  emit('deleted', item.name)
+  close()
 }
 </script>
 
@@ -243,6 +261,15 @@ async function save() {
         <p :id="`${id}-closed`" class="hint">{{ t.setting.closedHint }}</p>
       </div>
       <div class="actions">
+        <button
+          v-if="unused"
+          type="button"
+          class="btn danger apart"
+          :aria-disabled="busy"
+          @click="remove"
+        >
+          {{ t.setting.delete }}
+        </button>
         <button type="button" class="btn" :aria-disabled="busy" @click="close">
           {{ t.cancel }}
         </button>
@@ -269,5 +296,9 @@ dialog {
 
 h2 {
   overflow-wrap: anywhere;
+}
+
+.apart {
+  margin-right: auto;
 }
 </style>

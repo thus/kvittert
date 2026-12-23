@@ -16,8 +16,8 @@ export const books: Books = {
     account('owed', 2910, 'owed', 'Skyldige utlegg'),
   ],
   categories: [
-    { id: 'sales', number: 3010, kind: 'income', name: 'Kiosk', closed: false },
-    { id: 'food', number: 4010, kind: 'expense', name: 'Mat', closed: false },
+    { id: 'sales', number: 3010, kind: 'income', name: 'Kiosk', closed: false, used: true },
+    { id: 'food', number: 4010, kind: 'expense', name: 'Mat', closed: false, used: true },
   ],
   activities: [{ id: 'club', name: 'Fredagsklubb', day: null, closed: false }],
 }

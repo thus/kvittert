@@ -31,6 +31,7 @@ fn changes(path: &str) -> Vec<(Method, String)> {
         (Method::PUT, format!("accounts/{id}")),
         (Method::POST, "categories".to_owned()),
         (Method::PUT, format!("categories/{id}")),
+        (Method::DELETE, format!("categories/{id}")),
         (Method::POST, "activities".to_owned()),
         (Method::PUT, format!("activities/{id}")),
         (Method::POST, "entries".to_owned()),
@@ -450,6 +451,10 @@ async fn an_entry_that_makes_no_sense_is_refused() {
         .await;
         let category = their("categories", json!({"number": 4010, "kind": "expense", "name": "Deres"})).await;
         let event = their("activities", json!({"name": "Deres", "day": "2026-10-10"})).await;
+        // Nor can it be deleted from here.
+        app.delete(&books.kari, &format!("{}/categories/{category}", books.path))
+            .await
+            .refused(404, "not_found");
         let upload = Request::post(format!("{other}/receipts?name=a.pdf"))
             .header(header::COOKIE, &books.ada.0)
             .header(REQUEST_HEADER, "1")
@@ -537,6 +542,58 @@ async fn what_is_recorded_is_kept_for_good() {
             assert!(done.is_err(), "{change}");
         }
         assert_eq!(books.balance().await, 99_900);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_category_can_be_deleted_until_it_is_used() {
+    with_app(async |app| {
+        let books = Books::new(app).await;
+        let delete = async |id: &str| {
+            let path = format!("{}/categories/{id}", books.path);
+            app.delete(&books.kari, &path).await
+        };
+        let used = async || {
+            let all = books.get("books").await;
+            let all = all["categories"].as_array().unwrap().clone();
+            all.into_iter()
+                .map(|each| (each["number"].clone(), each["used"].clone()))
+                .collect::<Vec<_>>()
+        };
+        let entry = books.record(books.expense(100)).await;
+        assert_eq!(
+            used().await,
+            [(json!(3010), json!(false)), (json!(4010), json!(true))]
+        );
+        delete(&books.food).await.refused(409, "category_used");
+        // Not as it is reversed either, as both are kept.
+        books
+            .post(
+                &format!("entries/{entry}/reversal"),
+                json!({"id": Uuid::new_v4(), "reason": "x"}),
+            )
+            .await
+            .ok();
+        delete(&books.food).await.refused(409, "category_used");
+        delete(&books.sales).await.ok();
+        assert_eq!(used().await, [(json!(4010), json!(true))]);
+        delete(&books.sales).await.refused(404, "not_found");
+        let told: Value =
+            sqlx::query_scalar("select detail from changes where kind = 'category_deleted'")
+                .fetch_one(&app.db)
+                .await
+                .unwrap();
+        assert_eq!(told["number"], 3010);
+        // Its number is free again, and nothing is recorded with what is gone.
+        let new = json!({"number": 3010, "kind": "income", "name": "Kiosk"});
+        books.post("categories", new).await.ok();
+        let gone = with(
+            books.expense(100),
+            "lines",
+            json!([{"category": books.sales, "activity": null, "amount": 100}]),
+        );
+        assert_eq!(books.post("entries", gone).await.status, 422);
     })
     .await;
 }

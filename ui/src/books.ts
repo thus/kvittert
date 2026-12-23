@@ -32,6 +32,8 @@ export interface Category {
   kind: Direction
   name: string
   closed: boolean
+  /** Whether anything is recorded with it, so that it cannot be deleted. */
+  used: boolean
 }
 
 /** What money is for, such as a summer party or a weekly club. */

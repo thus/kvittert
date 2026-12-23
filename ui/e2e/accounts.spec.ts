@@ -69,6 +69,19 @@ test('sets up accounts, categories and an activity', async ({ page }) => {
   await category.getByRole('button', { name: 'Lagre' }).click()
   await expect(page.getByText(`${free} Buss ${run}`)).toBeVisible()
 
+  // It can be deleted as long as nothing is recorded with it.
+  await page.getByRole('button', { name: `Endre Buss ${run}` }).click()
+  const unused = page.getByRole('dialog', { name: `Endre Buss ${run}` })
+  await expectSound(page)
+  await unused.getByRole('button', { name: 'Slett' }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'er slettet' })).toHaveText(
+    `Buss ${run} er slettet.`,
+  )
+  await expect(page.getByText(`${free} Buss ${run}`)).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Legg til vanlige kategorier' })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Kategorier' })).toBeFocused()
+  await expectSound(page)
+
   await goTo(page, 'Aktiviteter')
   await page.getByRole('button', { name: 'Ny aktivitet' }).click()
   await page.getByRole('dialog').getByLabel('Navn').fill(fair)
@@ -135,6 +148,14 @@ test('records an expense with its receipt, split in two', async ({ page }) => {
   await page.goto('/')
   await expect(balance(page)).toContainText('750,00 kr')
   await expectSound(page)
+})
+
+test('keeps a category that is used', async ({ page }) => {
+  await goTo(page, 'Oppsett')
+  await page.getByRole('button', { name: 'Endre Mat og drikke' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByLabel('Ikke lenger i bruk')).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Slett' })).toHaveCount(0)
 })
 
 test('corrects it, and reverses what corrected it', async ({ page }) => {

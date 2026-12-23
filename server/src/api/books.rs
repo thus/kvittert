@@ -1,6 +1,6 @@
 //! What entries are recorded with: accounts, categories and activities, and
-//! what the accounts begin with. None is deleted, so that what refers to it
-//! stays whole, but closed.
+//! what the accounts begin with. None that is used is deleted, so that what
+//! refers to it stays whole, but closed.
 
 use axum::{
     Router,
@@ -37,7 +37,7 @@ pub(super) fn routes() -> Router<AppState> {
         )
         .route(
             "/organizations/{organization}/categories/{id}",
-            put(change_category),
+            put(change_category).delete(delete_category),
         )
         .route(
             "/organizations/{organization}/activities",
@@ -127,6 +127,8 @@ struct Category {
     kind: Direction,
     name: String,
     closed: bool,
+    /// Whether anything is recorded with it, so that it cannot be deleted.
+    used: bool,
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -168,7 +170,9 @@ async fn books(State(state): State<AppState>, by: Member) -> Result<Json<Books>>
     .fetch_all(&state.db)
     .await?;
     let categories = sqlx::query_as(
-        "select id, number, kind, name, closed from categories where organization_id = $1
+        "select id, number, kind, name, closed,
+                exists (select from postings p where p.category_id = c.id) as used
+         from categories c where organization_id = $1
          order by number",
     )
     .bind(by.organization)
@@ -499,6 +503,42 @@ async fn change_category(
     .map_err(taken)?;
     let detail = json!({ "number": new.number, "name": name, "closed": new.closed });
     done(tx, &by, id, Kind::CategoryChanged, detail).await
+}
+
+/// Deletes one that nothing is recorded with. What was reversed counts too, as
+/// it is kept. Nothing is recorded meanwhile, as changes wait for each other.
+async fn delete_category(
+    State(state): State<AppState>,
+    by: Treasurer,
+    Path(Item { id }): Path<Item>,
+) -> Result<Json<Made>> {
+    let mut tx = begin(&state, &by).await?;
+    let deleted: Option<(i16, Direction, String)> = sqlx::query_as(
+        "delete from categories c
+         where organization_id = $1 and id = $2
+             and not exists (select from postings p where p.category_id = c.id)
+         returning number, kind, name",
+    )
+    .bind(by.organization)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((number, kind, name)) = deleted else {
+        let used: bool = sqlx::query_scalar(
+            "select exists (select from categories where organization_id = $1 and id = $2)",
+        )
+        .bind(by.organization)
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+        return Err(if used {
+            Error::Conflict("category_used")
+        } else {
+            Error::NotFound
+        });
+    };
+    let detail = json!({ "number": number, "kind": kind, "name": name });
+    done(tx, &by, Some(id), Kind::CategoryDeleted, detail).await
 }
 
 #[derive(Deserialize)]

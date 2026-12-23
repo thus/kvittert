@@ -90,6 +90,8 @@ export const en: Text = {
     already_linked: 'The transaction was recorded or set aside meanwhile.',
     not_as_bank: 'The entry must be of the same amount and account as the transaction in the bank.',
     lines_recorded: 'Some of the transactions of the file are recorded, so it cannot be undone.',
+    category_used:
+      'The category is in use, so it cannot be deleted. You can mark it as no longer in use.',
     in_use: 'This cannot change once there is an entry or a file from the bank.',
     not_a_prefix: 'Use 1 to 8 letters from A to Z, or digits.',
     not_first_day: 'Choose the first day of a month.',
@@ -481,6 +483,8 @@ export const en: Text = {
       ],
     },
     closed: 'No longer in use',
+    delete: 'Delete',
+    deleted: (name) => `${name} is deleted.`,
     closedHint: 'It cannot be chosen for new entries, but stays on the old ones.',
     isClosed: 'Closed',
     ids: 'ID and year',

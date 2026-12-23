@@ -26,6 +26,8 @@ watchEffect(() => {
 })
 const KINDS: readonly Direction[] = ['income', 'expense']
 
+/** What was deleted last. */
+const deleted = ref<() => string>()
 const { busy: adding, error: addError, run: runAdd } = useAction()
 /** Names most have use for, to begin with, apart from those there are. */
 const common = computed(() =>
@@ -40,7 +42,15 @@ const common = computed(() =>
       .map(([number, name]) => ({ kind, number, name })),
   ),
 )
+/** Whether they are offered: to who has none, so that one that is deleted is not offered back. */
+const offered = computed(
+  () =>
+    adding.value ||
+    (books.value?.categories.length === 0 && !books.value.used) ||
+    (addError.value !== undefined && common.value.length > 0),
+)
 async function addCommon() {
+  deleted.value = undefined
   await runAdd(async () => {
     for (const category of common.value) {
       if (!books.value) return
@@ -54,6 +64,15 @@ async function addCommon() {
   await nextTick()
   heading.value?.focus()
 }
+async function tellDeleted(name: string) {
+  deleted.value = () => t.setting.deleted(name)
+  await reload()
+  // What opened the dialog is gone.
+  heading.value?.focus()
+}
+watch(editing, (now) => {
+  if (now) deleted.value = undefined
+})
 
 const prefix = ref('')
 const begins = ref('')
@@ -124,8 +143,9 @@ async function set() {
 
     <section class="stack tight" :aria-labelledby="`${id}-categories`">
       <h2 :id="`${id}-categories`" ref="heading" tabindex="-1">{{ t.setting.categories }}</h2>
+      <p role="status" :class="deleted ? 'notice' : 'sr-only'">{{ deleted?.() }}</p>
       <p v-if="addError" class="notice bad" role="alert">{{ errorText(addError) }}</p>
-      <div v-if="common.length > 0 && (!books.used || addError)" class="empty row">
+      <div v-if="offered" class="empty row">
         {{ books.categories.length === 0 ? t.setting.noCategories : '' }}
         <button type="button" class="btn small" :aria-disabled="adding" @click="addCommon">
           {{ t.setting.common }}
@@ -212,7 +232,13 @@ async function set() {
         </div>
       </form>
     </section>
-    <ItemDialog v-if="editing" :what="editing" @saved="reload" @close="editing = undefined" />
+    <ItemDialog
+      v-if="editing"
+      :what="editing"
+      @saved="reload"
+      @deleted="tellDeleted"
+      @close="editing = undefined"
+    />
   </main>
 </template>
 

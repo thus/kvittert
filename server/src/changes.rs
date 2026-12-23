@@ -20,6 +20,7 @@ pub(crate) enum Kind {
     AccountChanged,
     CategoryMade,
     CategoryChanged,
+    CategoryDeleted,
     ActivityMade,
     ActivityChanged,
     EntryPosted,
