@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use super::{
     Json, Path,
-    books::{MOST, begin, check_account},
+    books::{MOST, bank_number, begin, check_account},
     entries::Reference,
     line,
 };
@@ -74,6 +74,14 @@ struct Import {
     imported_by: String,
     #[serde(with = "time::serde::rfc3339")]
     imported_at: OffsetDateTime,
+    balance: Option<Sql<Balance>>,
+}
+
+/// What the bank says there is on an account at the end of a day.
+#[derive(Clone, Copy, Deserialize, Serialize)]
+struct Balance {
+    day: Date,
+    amount: i64,
 }
 
 /// All transactions, the latest first, and the files they came in.
@@ -93,7 +101,10 @@ async fn show(State(state): State<AppState>, by: Member) -> Result<Json<Bank>> {
     .await?;
     let imports = sqlx::query_as(
         "select i.id, i.account_id as account, i.file, u.name as imported_by, i.imported_at,
-                count(b.id) as lines, coalesce(bool_or(b.entry_id is not null), false) as used
+                count(b.id) as lines, coalesce(bool_or(b.entry_id is not null), false) as used,
+                case when i.balance is not null
+                     then jsonb_build_object('day', i.balance_day, 'amount', i.balance)
+                     end as balance
          from bank_imports i
               join users u on u.id = i.imported_by
               left join bank_lines b on b.import_id = i.id
@@ -112,6 +123,10 @@ struct NewImport {
     account: Uuid,
     /// The name of the file.
     file: String,
+    /// The number of the account in the bank, if the file has it.
+    number: Option<String>,
+    /// What there is after the last of `lines`, if the file tells.
+    balance: Option<Balance>,
     lines: Vec<NewLine>,
 }
 
@@ -145,6 +160,13 @@ async fn import(
     if new.lines.is_empty() || new.lines.len() > MAX_LINES {
         return Err(Error::invalid("lines", "too_many_lines"));
     }
+    if new
+        .balance
+        .is_some_and(|balance| !(-MOST..=MOST).contains(&balance.amount))
+    {
+        return Err(Error::invalid("balance", "not_an_amount"));
+    }
+    let number = new.number.as_deref().map(bank_number).transpose()?;
     let mut lines = Vec::with_capacity(new.lines.len());
     for new in new.lines {
         if new.amount == 0 || !(-MOST..=MOST).contains(&new.amount) {
@@ -157,6 +179,10 @@ async fn import(
     }
     let mut tx = begin(&state, &by).await?;
     check_account(&mut tx, by.organization, new.account).await?;
+    let given = match number {
+        Some(number) => know_number(&mut tx, &by, new.account, number).await?,
+        None => None,
+    };
     let (begins, today): (Date, Date) = sqlx::query_as(
         "select begins, (now() at time zone 'Europe/Oslo')::date from organizations where id = $1",
     )
@@ -173,18 +199,32 @@ async fn import(
     retain_new(&mut tx, new.account, &mut lines).await?;
     outcome.added = lines.len();
     outcome.known = before - lines.len();
-    if lines.is_empty() {
+    let balance = match new.balance {
+        Some(balance)
+            if (begins..=today).contains(&balance.day)
+                && !is_told(&mut tx, new.account, balance, lines.is_empty()).await? =>
+        {
+            Some(balance)
+        }
+        _ => None,
+    };
+    if lines.is_empty() && balance.is_none() {
+        tx.commit().await?;
         return Ok((StatusCode::OK, Json(outcome)));
     }
 
     let id: Uuid = sqlx::query_scalar(
-        "insert into bank_imports (organization_id, account_id, file, imported_by)
-         values ($1, $2, $3, $4) returning id",
+        "insert into bank_imports (organization_id, account_id, file, imported_by, balance, balance_day,
+                                   bank_number)
+         values ($1, $2, $3, $4, $5, $6, $7) returning id",
     )
     .bind(by.organization)
     .bind(new.account)
     .bind(&file)
     .bind(by.id)
+    .bind(balance.map(|balance| balance.amount))
+    .bind(balance.map(|balance| balance.day))
+    .bind(given)
     .fetch_one(&mut *tx)
     .await?;
     let (days, rest): (Vec<Date>, Vec<(String, i64)>) = lines
@@ -211,6 +251,60 @@ async fn import(
     changes::add(&mut tx, by.organization, by.id, Kind::BankImported, detail).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(outcome)))
+}
+
+/// Keeps `number` as that of `account`, unless it has another, or another has
+/// it: then the file is not of `account`. Returns it if it is new.
+async fn know_number(
+    tx: &mut PgConnection,
+    by: &Treasurer,
+    account: Uuid,
+    number: String,
+) -> Result<Option<String>> {
+    let (known, can, elsewhere): (Option<String>, bool, bool) = sqlx::query_as(
+        "select bank_number, kind in ('bank', 'savings'),
+                exists (select from accounts o
+                        where o.organization_id = a.organization_id and o.id <> a.id
+                            and o.bank_number = $2)
+         from accounts a where id = $1",
+    )
+    .bind(account)
+    .bind(&number)
+    .fetch_one(&mut *tx)
+    .await?;
+    if elsewhere || known.as_ref().is_some_and(|known| *known != number) {
+        return Err(Error::invalid("account", "other_account"));
+    }
+    if known.is_some() || !can {
+        return Ok(None);
+    }
+    sqlx::query("update accounts set bank_number = $2 where id = $1")
+        .bind(account)
+        .bind(&number)
+        .execute(&mut *tx)
+        .await?;
+    let detail = json!({ "id": account, "bankNumber": number });
+    changes::add(tx, by.organization, by.id, Kind::AccountChanged, detail).await?;
+    Ok(Some(number))
+}
+
+/// Whether the latest that is known of the day is `balance`, or later than it:
+/// a file with nothing new (`old`) may be from earlier that day.
+async fn is_told(
+    tx: &mut PgConnection,
+    account: Uuid,
+    balance: Balance,
+    old: bool,
+) -> Result<bool> {
+    let known: Option<i64> = sqlx::query_scalar(
+        "select balance from bank_imports where account_id = $1 and balance_day = $2
+         order by imported_at desc limit 1",
+    )
+    .bind(account)
+    .bind(balance.day)
+    .fetch_optional(tx)
+    .await?;
+    Ok(known.is_some_and(|known| old || known == balance.amount))
 }
 
 /// Leaves in `lines` those that `account` does not have, counting those that
@@ -262,10 +356,30 @@ async fn undo(
     if used {
         return Err(Error::Conflict("lines_recorded"));
     }
-    let file: String = sqlx::query_scalar("delete from bank_imports where id = $1 returning file")
-        .bind(id)
-        .fetch_one(&mut *tx)
+    let (file, account, number): (String, Uuid, Option<String>) = sqlx::query_as(
+        "delete from bank_imports where id = $1 returning file, account_id, bank_number",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    // The number may be that of another account. The next file tells it anew.
+    let taken =
+        sqlx::query("update accounts set bank_number = null where id = $1 and bank_number = $2")
+            .bind(account)
+            .bind(&number)
+            .execute(&mut *tx)
+            .await?;
+    if taken.rows_affected() > 0 {
+        let detail = json!({ "id": account, "bankNumber": null });
+        changes::add(
+            &mut tx,
+            by.organization,
+            by.id,
+            Kind::AccountChanged,
+            detail,
+        )
         .await?;
+    }
     let detail = json!({ "id": id, "file": file });
     changes::add(
         &mut tx,
@@ -329,6 +443,38 @@ async fn change(
     }
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Refuses what `line` tells if a transfer between `accounts` that it may be
+/// of is there, as from the file of the other.
+pub(super) async fn check_not_moved(
+    tx: &mut PgConnection,
+    organization: Uuid,
+    line: Uuid,
+    accounts: [Uuid; 2],
+) -> Result<()> {
+    let there: bool = sqlx::query_scalar(
+        "select exists (
+             select from bank_lines b
+                  join postings p on p.account_id = b.account_id and p.amount = b.amount
+                  join entries e on e.id = p.entry_id
+                  join postings o on o.entry_id = e.id and o.account_id <> b.account_id
+             where b.organization_id = $1 and b.id = $2 and e.kind = 'transfer'
+                 and o.account_id = any($3) and abs(e.day - b.day) <= 7
+                 and not exists (select from entries x where x.reverses = e.id)
+                 and not exists (select from bank_lines l
+                                 where l.entry_id = e.id and l.account_id = b.account_id))",
+    )
+    .bind(organization)
+    .bind(line)
+    .bind(accounts)
+    .fetch_one(tx)
+    .await?;
+    if there {
+        Err(Error::Conflict("already_moved"))
+    } else {
+        Ok(())
+    }
 }
 
 /// Has `entry` be what records `line`, which is of as much on the same

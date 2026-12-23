@@ -227,3 +227,111 @@ async fn nothing_is_of_another_organization() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_file_tells_the_number_and_balance_of_its_account() {
+    with_app(async |app| {
+        let books = Books::new(app).await;
+        let send = async |account: &str, number: &str, balance: Value| {
+            let line = json!({"day": "2026-10-09", "description": "Kiwi", "amount": -75});
+            let new = json!({"account": account, "file": "dnb.csv", "number": number,
+                             "balance": balance, "lines": [line]});
+            books.post("bank", new).await
+        };
+        let balance = |day: &str, amount: i64| json!({"day": day, "amount": amount});
+        send(&books.bank, "1234.56.78901", Value::Null)
+            .await
+            .refused(422, "not_a_bank_number");
+        let told = send(&books.bank, "1234.56.78903", balance("2026-10-09", 900)).await;
+        assert_eq!(told.ok().json()["added"], 1);
+        assert_eq!(
+            books.get("books").await["accounts"][0]["bankNumber"],
+            "12345678903"
+        );
+
+        // It is then of no other account, and the account of no other file.
+        let savings = json!({"number": 1931, "kind": "savings", "name": "Buffer", "opening": 0});
+        let savings = books.post("accounts", savings).await.ok().json();
+        let savings = savings["id"].as_str().unwrap();
+        for (account, number) in [(savings, "12345678903"), (&*books.bank, "12345678911")] {
+            send(account, number, Value::Null)
+                .await
+                .refused(422, "other_account");
+        }
+        let taken = json!({"number": 1932, "kind": "bank", "name": "To", "opening": 0,
+                           "bankNumber": "1234 56 78903"});
+        books
+            .post("accounts", taken)
+            .await
+            .refused(409, "bank_number_taken");
+
+        // The same again adds nothing, nor is a balance to come kept.
+        let imports = async || books.get("bank").await["imports"].clone();
+        for day in ["2026-10-09", "2090-10-09"] {
+            send(&books.bank, "12345678903", balance(day, 900))
+                .await
+                .ok();
+        }
+        assert_eq!(imports().await.as_array().unwrap().len(), 1);
+        // A new one is, also without any new lines.
+        send(&books.bank, "12345678903", balance("2026-10-10", 925))
+            .await
+            .ok();
+        let told = imports().await;
+        assert_eq!(told[0]["balance"], balance("2026-10-10", 925));
+        assert_eq!(told[0]["lines"], 0);
+        assert_eq!(told[1]["balance"], balance("2026-10-09", 900));
+        // An older file of a day that is known does not take its place.
+        send(&books.bank, "12345678903", balance("2026-10-10", 950))
+            .await
+            .ok();
+        assert_eq!(imports().await.as_array().unwrap().len(), 2);
+
+        // What a file of another account said goes with it.
+        let first = told[1]["id"].as_str().unwrap();
+        let path = format!("{}/bank/imports/{first}", books.path);
+        app.call(&books.kari, Method::DELETE, &path, Value::Null)
+            .await
+            .ok();
+        send(savings, "12345678903", Value::Null).await.ok();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_transfer_is_confirmed_once_for_both_accounts() {
+    with_app(async |app| {
+        let books = Books::new(app).await;
+        let savings = json!({"number": 1931, "kind": "savings", "name": "Buffer", "opening": 900});
+        let savings = books.post("accounts", savings).await.ok().json();
+        let savings = savings["id"].as_str().unwrap();
+        let mut lines = Vec::new();
+        for (account, day, amount) in [
+            (&*books.bank, "2026-10-09", 500),
+            (savings, "2026-10-08", -500),
+            (&*books.bank, "2026-10-11", 500),
+        ] {
+            let line = json!({"day": day, "description": "Flyttet", "amount": amount});
+            let new = json!({"account": account, "file": "dnb.csv", "lines": [line]});
+            books.post("bank", new).await.ok();
+            let known = books.lines().await;
+            let new = known.into_iter().find(|(id, _)| !lines.contains(id));
+            lines.push(new.unwrap().0);
+        }
+        let confirm = async |line: &str, unless_there: bool| {
+            let new = json!({
+                "id": Uuid::new_v4(), "kind": "transfer", "day": "2026-10-09",
+                "description": "Overføring", "account": savings, "to": books.bank, "amount": 500,
+                "lines": [], "receipts": [], "bankLine": line, "unlessThere": unless_there,
+            });
+            books.post("entries", new).await
+        };
+        confirm(&lines[0], true).await.ok();
+        confirm(&lines[1], true).await.refused(409, "already_moved");
+        // Another one that the first account tells of is another.
+        confirm(&lines[2], true).await.ok();
+        // So is one that is written by hand.
+        confirm(&lines[1], false).await.ok();
+    })
+    .await;
+}

@@ -107,11 +107,14 @@ struct Settings {
 }
 
 #[derive(Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
 struct Account {
     id: Uuid,
     number: i16,
     kind: AccountKind,
     name: String,
+    /// That of the bank, of 11 digits.
+    bank_number: Option<String>,
     opening: i64,
     closed: bool,
     balance: i64,
@@ -154,7 +157,7 @@ async fn books(State(state): State<AppState>, by: Member) -> Result<Json<Books>>
     .fetch_one(&state.db)
     .await?;
     let accounts = sqlx::query_as(
-        "select a.id, a.number, a.kind, a.name, a.opening, a.closed,
+        "select a.id, a.number, a.kind, a.name, a.bank_number, a.opening, a.closed,
                   (a.opening + coalesce(sum(p.amount), 0))::bigint as balance
            from accounts a left join postings p on p.account_id = a.id
            where a.organization_id = $1
@@ -248,6 +251,7 @@ fn taken(error: sqlx::Error) -> Error {
     match error.as_database_error() {
         Some(known) if known.is_unique_violation() => Error::Conflict(match known.constraint() {
             Some("accounts_number" | "categories_number") => "number_taken",
+            Some("accounts_bank_number") => "bank_number_taken",
             _ => "name_taken",
         }),
         _ => error.into(),
@@ -272,6 +276,25 @@ pub(super) async fn check_account(
         Ok(())
     } else {
         Err(Error::invalid("account", "unknown"))
+    }
+}
+
+/// The digits of a number in a Norwegian bank, however it is spaced. The last
+/// tells whether the others are right.
+pub(super) fn bank_number(text: &str) -> Result<String> {
+    let bare: String = text
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '.')
+        .collect();
+    let sum: u32 = bare
+        .chars()
+        .zip([5, 4, 3, 2, 7, 6, 5, 4, 3, 2, 1])
+        .filter_map(|(digit, weight)| Some(digit.to_digit(10)? * weight))
+        .sum();
+    if bare.len() == 11 && bare.bytes().all(|b| b.is_ascii_digit()) && sum.is_multiple_of(11) {
+        Ok(bare)
+    } else {
+        Err(Error::invalid("bankNumber", "not_a_bank_number"))
     }
 }
 
@@ -308,10 +331,12 @@ async fn done(
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct NewAccount {
     number: i16,
     kind: AccountKind,
     name: String,
+    bank_number: Option<String>,
     opening: i64,
     #[serde(default)]
     closed: bool,
@@ -330,10 +355,17 @@ impl NewAccount {
         } else {
             check_range(self.number, 1000..=1999)?;
         }
+        self.bank_number = self
+            .bank_number
+            .filter(|_| matches!(self.kind, AccountKind::Bank | AccountKind::Savings))
+            .filter(|text| !text.trim().is_empty())
+            .map(|text| bank_number(&text))
+            .transpose()?;
         let detail = json!({
             "number": self.number,
             "kind": self.kind,
             "name": self.name,
+            "bankNumber": self.bank_number,
             "opening": self.opening,
             "closed": self.closed,
         });
@@ -352,8 +384,8 @@ async fn make_account(
     }
     let mut tx = begin(&state, &by).await?;
     let id = sqlx::query_scalar(
-        "insert into accounts (organization_id, kind, name, opening, closed, number)
-         values ($1, $2, $3, $4, $5, $6) returning id",
+        "insert into accounts (organization_id, kind, name, opening, closed, number, bank_number)
+         values ($1, $2, $3, $4, $5, $6, $7) returning id",
     )
     .bind(by.organization)
     .bind(new.kind)
@@ -361,6 +393,7 @@ async fn make_account(
     .bind(new.opening)
     .bind(new.closed)
     .bind(new.number)
+    .bind(&new.bank_number)
     .fetch_optional(&mut *tx)
     .await
     .map_err(taken)?;
@@ -378,7 +411,8 @@ async fn change_account(
     let mut tx = begin(&state, &by).await?;
     // What is owed is never where money is, nor the other way around.
     let id = sqlx::query_scalar(
-        "update accounts set kind = $3, name = $4, opening = $5, closed = $6, number = $7
+        "update accounts set kind = $3, name = $4, opening = $5, closed = $6, number = $7,
+                             bank_number = $8
          where organization_id = $1 and id = $2 and (kind = 'owed') = ($3 = 'owed')
          returning id",
     )
@@ -389,6 +423,7 @@ async fn change_account(
     .bind(new.opening)
     .bind(new.closed)
     .bind(new.number)
+    .bind(&new.bank_number)
     .fetch_optional(&mut *tx)
     .await
     .map_err(taken)?;

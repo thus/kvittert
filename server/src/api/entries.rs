@@ -275,6 +275,10 @@ struct NewEntry {
     corrects: Option<Uuid>,
     /// The transaction of the bank that it records.
     bank_line: Option<Uuid>,
+    /// Refuses a transfer that may be there from the other account, for one
+    /// that is only confirmed.
+    #[serde(default)]
+    unless_there: bool,
 }
 
 #[derive(Serialize)]
@@ -312,6 +316,11 @@ async fn record(
     }
     check_day(&mut tx, by.organization, new.day).await?;
     check_known(&mut tx, by.organization, &new).await?;
+    if new.unless_there
+        && let (Some(line), Some(to)) = (new.bank_line, new.to)
+    {
+        bank::check_not_moved(&mut tx, by.organization, line, [new.account, to]).await?;
+    }
     let undone = match new.corrects {
         Some(wrong) => Some(undo_wrong(&mut tx, &by, &new, wrong, total).await?),
         None => None,
