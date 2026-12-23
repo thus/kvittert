@@ -29,6 +29,12 @@ Then open <http://ledger.localhost:8390>, and sign in with the password `passwor
 
 Without the demo, Ingrid makes the organization as she signs in. `docker compose down --volumes` removes it all.
 
+## On a server
+
+[deploy/server](deploy/server/README.md) runs it on one server with Docker, with HTTPS and nightly backups, and tells
+how to install, update and restore it, also with the image in a private registry that the server updates itself
+from.
+
 ## Configuration
 
 Secrets can be in files instead: `LEDGER_DATABASE_URL_FILE` names one that has `LEDGER_DATABASE_URL`, and so on.
@@ -61,8 +67,9 @@ through that provider alone. An invitation works with any account.
 
 ## Development
 
-`scripts/check` runs everything: format, lints, types, dependencies, and unit, integration and end-to-end tests.
-It needs Docker, Rust with `cargo-deny`, and Node.js 22.18 or later. `KEEP=1` leaves its stack running.
+`scripts/check` runs everything: format, lints, types, dependencies, and unit, integration and end-to-end tests,
+and `scripts/server-test`, which deploys to a throwaway server. It needs Docker, Rust with `cargo-deny`, and
+Node.js 22.18 or later. `KEEP=1` leaves its stack running.
 
 To work on the UI with changes shown at once, have the server send sign-ins back to Vite:
 

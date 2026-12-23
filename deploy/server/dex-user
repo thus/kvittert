@@ -1,0 +1,234 @@
+#!/usr/bin/env bash
+# The people who sign in with a username and password at Dex, if DEX is on
+# in .env (README.md). They are kept in dex/users, with hashes of their
+# passwords, and Dex is told of them by dex/config.yaml, which is written
+# from it and .env. What Dex is told of takes effect as it starts again.
+#
+#   ./dex-user add EMAIL NAME     asks for a password, or makes one
+#   ./dex-user password EMAIL     a new password
+#   ./dex-user remove EMAIL
+#   ./dex-user list
+#   ./dex-user config             writes dex/config.yaml; ./up runs it
+#
+# A password is asked for twice. If none is given, one is made and told.
+# Without a terminal, it is the first line of the input.
+set -euo pipefail
+cd "$(dirname "$0")"
+umask 077
+
+usage() {
+    sed -n 's/^#   \(\.\/dex-user .*\)/  \1/p' dex-user >&2
+    exit 2
+}
+
+if [[ ! -O . ]]; then
+    echo "Run this as $(stat -c %U .), whose $PWD is." >&2
+    exit 1
+fi
+
+users=dex/users
+config=dex/config.yaml
+# That of the hashes: about a quarter of a second for Dex to check one.
+cost=12
+# Which makes them.
+caddy=$(awk '$1 == "image:" && $2 ~ /^caddy:/ { print $2; exit }' compose.yaml)
+
+# The value of $1 in .env, as Compose reads it.
+value() { sed -n "s/^$1=//p" <<<"$settings"; }
+settings=$(docker compose -f - --project-directory . config --environment <<<'services: {}')
+
+# In double quotes, which YAML reads as JSON does. What is quoted has no
+# control characters.
+quote() {
+    local text=${1//\\/\\\\}
+    printf '"%s"' "${text//\"/\\\"}"
+}
+
+write_config() {
+    local host secret email id hash name tmp
+    host=$(value APP_HOST)
+    secret=$(<secrets/dex-oidc-client-secret)
+    tmp=$(mktemp dex/config.XXXXXX)
+    {
+        cat <<EOF
+# Written by deploy/server/dex-user from dex/users and .env: what is changed
+# here is lost.
+issuer: https://$host/dex
+storage:
+  type: sqlite3
+  config:
+    file: /var/dex/dex.db
+web:
+  http: 0.0.0.0:5556
+frontend:
+  issuer: Regnskap
+oauth2:
+  skipApprovalScreen: true
+  responseTypes: [code]
+  grantTypes: [authorization_code, refresh_token]
+enablePasswordDB: true
+staticClients:
+  - id: ledger
+    name: Regnskap
+    secret: $(quote "$secret")
+    redirectURIs: ["https://$host/auth/callback"]
+    postLogoutRedirectURIs: ["https://$host/signed-out"]
+staticPasswords:
+EOF
+        while IFS=$'\t' read -r email id hash name; do
+            # The name is the username too, which is the name of releases
+            # that know no name.
+            cat <<EOF
+  - email: $(quote "$email")
+    username: $(quote "$name")
+    name: $(quote "$name")
+    userID: $(quote "$id")
+    hash: $(quote "$hash")
+EOF
+        done <"$users"
+        [[ -s $users ]] || echo "  []"
+    } >"$tmp"
+    chmod 644 "$tmp"
+    if cmp -s "$tmp" "$config"; then
+        rm "$tmp"
+        return 1
+    fi
+    # Whole or not at all. Dex has the file it started with, not the
+    # directory: it is made anew to read this one.
+    mv "$tmp" "$config"
+}
+
+# Ready for ./up, which takes the lock itself, or as it sees DEX is on.
+prepare() {
+    mkdir -p dex
+    chmod 700 dex
+    [[ -e $users ]] || : >"$users"
+    [[ -e $config ]] || : >"$config"
+}
+
+if (($# == 0)); then usage; fi
+command=$1
+shift
+if [[ $command == config ]]; then
+    (($# == 0)) || usage
+    prepare
+    write_config || true
+    exit
+fi
+
+# The lock of ./up, ./update and ./restore.
+exec 9<.
+if ! flock -n 9; then
+    echo "Waiting for something else that is being done here." >&2
+    flock 9
+fi
+
+if [[ $(value DEX) != 1 || ! -s secrets/dex-oidc-client-secret ]]; then
+    echo "Dex is not on here: set DEX=1 in $PWD/.env, and run $PWD/up." >&2
+    exit 1
+fi
+prepare
+
+# The line of $1, if there is one.
+line_of() { awk -F '\t' -v e="$1" '$1 == e' "$users"; }
+email_of() {
+    local email=${1,,}
+    # Of what Dex sends as it is, and YAML takes in quotes.
+    local pattern="^[a-z0-9.!#\$%&'*+/=?^_{|}~-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$"
+    if [[ ! $email =~ $pattern ]]; then
+        echo "$1 is not an email address such as kari@example.com." >&2
+        exit 1
+    fi
+    printf '%s' "$email"
+}
+known() {
+    if [[ -z $(line_of "$1") ]]; then
+        echo "There is nobody with the email $1. \"$PWD/dex-user list\" tells who there is." >&2
+        exit 1
+    fi
+}
+
+# The hash of a password, which is asked for or made, by bcrypt in the image
+# of Caddy, which is here anyway.
+hash_of() {
+    local password again
+    if [[ -t 0 ]]; then
+        IFS= read -rsp "Password for $1 (at least 12 characters), or nothing to have one made: " password
+        echo >&2
+        if [[ -n $password ]]; then
+            IFS= read -rsp "The same again: " again
+            echo >&2
+            if [[ $password != "$again" ]]; then
+                echo "They are not the same. Nothing is changed." >&2
+                exit 1
+            fi
+        fi
+    else
+        IFS= read -r password || true
+    fi
+    if [[ -z $password ]]; then
+        password=$(head -c 15 /dev/urandom | base64 | tr '+/' '-_')
+        echo "The password of $1 is: $password" >&2
+    elif ((${#password} < 12)); then
+        echo "The password is shorter than 12 characters. Nothing is changed." >&2
+        exit 1
+    elif (($(printf '%s' "$password" | wc -c) > 72)); then
+        echo "The password is longer than 72 bytes, more than bcrypt reads. Nothing is changed." >&2
+        exit 1
+    fi
+    printf '%s' "$password" | docker run --rm -i --network none "$caddy" \
+        caddy hash-password --algorithm bcrypt --bcrypt-cost "$cost"
+}
+
+# Writes the users from the input, and tells Dex, if it runs.
+save() {
+    local tmp dex
+    tmp=$(mktemp dex/users.XXXXXX)
+    cat >"$tmp"
+    mv "$tmp" "$users"
+    write_config || return 0
+    dex=$(COMPOSE_PROFILES=dex docker compose ps -q dex)
+    if [[ -n $dex ]]; then
+        COMPOSE_PROFILES=dex docker compose --progress quiet up -d --no-deps --wait --force-recreate dex
+    fi
+}
+
+case $command in
+add)
+    (($# == 2)) || usage
+    email=$(email_of "$1")
+    name=$2
+    if [[ -z ${name//[[:space:]]/} || $name =~ [[:cntrl:]] ]]; then
+        echo "The name is to be a name, such as \"Kari Nordmann\", on one line." >&2
+        exit 1
+    fi
+    if [[ -n $(line_of "$email") ]]; then
+        echo "There is someone with the email $email already: \"$PWD/dex-user password $email\" gives a new password." >&2
+        exit 1
+    fi
+    hash=$(hash_of "$email")
+    id=$(</proc/sys/kernel/random/uuid)
+    { cat "$users" && printf '%s\t%s\t%s\t%s\n' "$email" "$id" "$hash" "$name"; } | save
+    echo "$email can sign in. To have access, they open a link from the page Personer; who is in OPERATOR_EMAILS makes the organization."
+    ;;
+password)
+    (($# == 1)) || usage
+    email=$(email_of "$1")
+    known "$email"
+    hash=$(hash_of "$email")
+    awk -F '\t' -v OFS='\t' -v e="$email" -v h="$hash" '$1 == e { $3 = h } { print }' "$users" | save
+    echo "The password of $email is changed."
+    ;;
+remove)
+    (($# == 1)) || usage
+    email=$(email_of "$1")
+    known "$email"
+    awk -F '\t' -v e="$email" '$1 != e' "$users" | save
+    echo "$email can no longer sign in here. Remove them on the page Personer too, to end the access they have."
+    ;;
+list)
+    (($# == 0)) || usage
+    awk -F '\t' '{ printf "%-40s %s\n", $1, $4 }' "$users"
+    ;;
+*) usage ;;
+esac

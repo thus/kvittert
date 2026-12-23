@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Deploys the commit checked out to a server with Docker, over SSH, as
+# deploy/server/README.md describes: builds the image of the commit here,
+# for the server's architecture, and loads it there, puts the commit in
+# ~/ledger there, and runs deploy/server/up, which tells what to fill in
+# the first time. Run it again to update; the data and settings stay.
+#
+#   scripts/deploy [--skip-image-updates] user@host [ssh option...]
+#
+# First it looks for fixes of the images it is built and run with, by
+# scripts/pin-images --release, and stops if there are, for them to be
+# committed; --skip-image-updates goes on without.
+#
+# The options after the host go to ssh, each an argument of its own, such as
+# -p 2222 -i ~/.ssh/ledger; or put them in ~/.ssh/config.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+image_updates=true
+if [[ ${1:-} == --skip-image-updates ]]; then
+    image_updates=false
+    shift
+fi
+if (($# == 0)) || [[ $1 == -* ]]; then
+    echo "usage: $0 [--skip-image-updates] user@host [ssh option...]" >&2
+    exit 2
+fi
+target=$1
+shift
+ssh_options=("$@")
+# The command is run by the shell of the server.
+# shellcheck disable=SC2029
+remote() { ssh "${ssh_options[@]}" "$target" "$@"; }
+
+if [[ -n $(git status --porcelain) ]]; then
+    echo "The working tree has changes: commit or stash them, so that what is" >&2
+    echo "deployed is a commit." >&2
+    exit 1
+fi
+if $image_updates; then scripts/pin-images --release; fi
+commit=$(git rev-parse --short HEAD)
+# A name of its own until it is in place, as others may build meanwhile.
+image=ledger:$commit-$$
+# As APP_IMAGE in .env there, if that is set.
+place=${APP_IMAGE:-ledger:deploy}
+bundle=$(mktemp)
+trap 'rm -f "$bundle"; docker image rm "$image" >/dev/null 2>&1 || true' EXIT
+
+arch=$(remote "docker version --format '{{.Server.Arch}}'")
+echo "== Building the image of $commit for linux/$arch"
+# From the commit, as what is sent below, rather than the working tree; the
+# label lets deploy/server/up remove the images it replaces.
+# The modes are those of most working trees, for what is built already to
+# be used again.
+git -c tar.umask=0022 archive HEAD | docker build -q --platform "linux/$arch" --label ledger.deploy=true \
+    -t "$image" - >/dev/null
+
+echo "== Sending it to $target"
+docker save "$image" | gzip |
+    remote "gunzip | docker load -q >/dev/null && docker tag $image $place && docker image rm $image >/dev/null"
+
+echo "== Sending $commit"
+git bundle create -q "$bundle" HEAD
+remote 'set -e
+    cat >ledger.bundle
+    git init -q ledger
+    cd ledger
+    git fetch -q ../ledger.bundle HEAD
+    git -c advice.detachedHead=false checkout -q --force FETCH_HEAD
+    rm ../ledger.bundle' <"$bundle"
+
+echo "== Starting it"
+remote "SENT_IMAGE=$place ledger/deploy/server/up"

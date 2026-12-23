@@ -1,0 +1,205 @@
+# The application on one server: Caddy in front with certificates from Let's
+# Encrypt, the server, PostgreSQL, and a backup of it every night. Only Caddy
+# is reachable from outside. Sign-in is at the organization's own provider,
+# or at Google, Microsoft or GitHub, or with a username and password at Dex,
+# which runs here if DEX is on.
+#
+# deploy/server/up checks the settings in .env, makes the passwords and
+# starts it. scripts/deploy does so from afar, with the image built where it
+# runs. README.md here tells the whole of it.
+
+name: ledger-server
+
+x-defaults: &defaults
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "5" }
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  caddy:
+    <<: *defaults
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    environment:
+      APP_HOST: ${APP_HOST:?run deploy/server/up}
+      # Without any, a name that nobody has, as the Caddyfile needs one; by
+      # HTTP, for Caddy to ask for no certificate.
+      APP_ALIASES: ${APP_ALIASES:-http://alias.invalid}
+      # A global option of the Caddyfile: the email for Let's Encrypt, if
+      # one is given.
+      TLS_OPTION: ${ACME_EMAIL:+email ${ACME_EMAIL}}
+    ports:
+      - ${HTTP_PORT:-80}:80
+      - ${HTTPS_PORT:-443}:443
+    volumes:
+      # The directory rather than the file, which an update replaces.
+      - ./caddy:/etc/caddy:ro
+      # Its certificates and keys, and what it writes of its configuration:
+      # all it may write but /tmp. ./up gives them to the user below.
+      - caddy-data:/data
+      - caddy-config:/config
+    networks: [front, dex]
+    # Not root, and with no capabilities: the ports below 1024 are any
+    # user's in the container.
+    user: "10001:10001"
+    sysctls: { net.ipv4.ip_unprivileged_port_start: 0 }
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 30s
+      start_interval: 1s
+
+  app:
+    <<: *defaults
+    # Sent by scripts/deploy, or pulled by ./up and ./update, which back up
+    # the database first. APP_IMAGE as ./up last found it, by its digest if
+    # it is from a registry, once its signature is checked.
+    image: ${RUN_IMAGE:?run deploy/server/up}
+    pull_policy: never
+    labels: &files
+      # Changes with what is in secrets/ and backup/, which Compose does not
+      # look into, so that the containers are made anew.
+      ledger.files: ${FILES_HASH:-}
+    environment:
+      LEDGER_PUBLIC_URL: https://${APP_HOST}
+      LEDGER_DATABASE_URL_FILE: /run/secrets/database-url
+      # What is empty has its default, or is off. A secret in an empty file
+      # is none. With DEX, Dex is the organization's provider, which ./up
+      # sees is not configured too.
+      LEDGER_OIDC_ISSUER: ${OIDC_ISSUER:-${DEX:+https://${APP_HOST}/dex}}
+      LEDGER_OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-${DEX:+ledger}}
+      LEDGER_OIDC_CLIENT_SECRET_FILE: /run/secrets/oidc-client-secret
+      LEDGER_OIDC_SCOPES: ${OIDC_SCOPES:-}
+      LEDGER_OIDC_NAME: ${OIDC_NAME:-${DEX:+${DEX_NAME:-}}}
+      LEDGER_OIDC_KIND: ${DEX:+password}
+      # Where the server itself reaches Dex: on the network of the two,
+      # rather than by the public name through Caddy.
+      LEDGER_OIDC_INTERNAL_URL: ${DEX:+http://dex:5556/dex}
+      LEDGER_GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      LEDGER_GOOGLE_CLIENT_SECRET_FILE: /run/secrets/google-client-secret
+      LEDGER_MICROSOFT_CLIENT_ID: ${MICROSOFT_CLIENT_ID:-}
+      LEDGER_MICROSOFT_CLIENT_SECRET_FILE: /run/secrets/microsoft-client-secret
+      LEDGER_GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      LEDGER_GITHUB_CLIENT_SECRET_FILE: /run/secrets/github-client-secret
+      LEDGER_OPERATOR_EMAILS: ${OPERATOR_EMAILS:-}
+      LEDGER_SESSION_HOURS: ${SESSION_HOURS:-}
+    secrets:
+      - database-url
+      - oidc-client-secret
+      - google-client-secret
+      - microsoft-client-secret
+      - github-client-secret
+    networks: [front, back, dex]
+    read_only: true
+    cap_drop: [ALL]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  postgres:
+    <<: *defaults
+    image: postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres-password
+    secrets: [postgres-password]
+    volumes: ["postgres:/var/lib/postgresql"]
+    networks: [back]
+    # To write what it has in memory.
+    stop_grace_period: 1m
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 1m
+      start_interval: 1s
+
+  # Usernames and passwords, if DEX is on: ./up turns this on, and
+  # ./dex-user writes its configuration. What it keeps itself, sessions and
+  # keys, needs no backup.
+  dex:
+    <<: *defaults
+    image: ghcr.io/dexidp/dex:v2.46.1@sha256:65b72ca0f4b0bf6d4ada84ec21da8851782563404ac7b8f926923d27ceced9ab
+    profiles: [dex]
+    # Not the image's, which writes a configuration of its own to /tmp.
+    entrypoint: ["dex", "serve", "/run/secrets/dex-config"]
+    secrets: [dex-config]
+    volumes: ["dex:/var/dex"]
+    networks: [dex]
+    read_only: true
+    cap_drop: [ALL]
+    healthcheck:
+      test:
+        ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:5556/dex/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 30s
+      start_interval: 1s
+
+  # Unhealthy if there is no backup of the last day.
+  backup:
+    <<: *defaults
+    image: postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+    labels: *files
+    # The owner of BACKUP_DIR, and so of the backups.
+    user: ${BACKUP_USER:?run deploy/server/up}
+    init: true
+    # That of the image is for PostgreSQL, and is not heeded by a shell that waits.
+    stop_signal: SIGTERM
+    entrypoint: ["bash", "/backup/backup"]
+    command: ["daily"]
+    environment:
+      BACKUP_AT: ${BACKUP_AT:-03:15}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-30}
+      TZ: ${TIME_ZONE:-Europe/Oslo}
+    # As the server's role, not the superuser.
+    secrets: [app-password]
+    volumes:
+      - ./backup:/backup:ro
+      - ${BACKUP_DIR:?run deploy/server/up}:/backups
+    networks: [back]
+    read_only: true
+    cap_drop: [ALL]
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "bash", "/backup/backup", "check"]
+      interval: 5m
+      timeout: 10s
+      retries: 1
+      start_period: 2m
+      start_interval: 1s
+
+# Files, which the containers see one by one. Their directory is closed to
+# others on the server.
+secrets:
+  postgres-password: { file: ./secrets/postgres-password }
+  # As the server's own role, ledger, which ./up makes.
+  database-url: { file: ./secrets/database-url }
+  app-password: { file: ./secrets/app-password }
+  # That of Dex, made by ./up, if DEX is on.
+  oidc-client-secret: { file: "./secrets/${DEX:+dex-}oidc-client-secret" }
+  google-client-secret: { file: ./secrets/google-client-secret }
+  microsoft-client-secret: { file: ./secrets/microsoft-client-secret }
+  github-client-secret: { file: ./secrets/github-client-secret }
+  # With the hashes of the passwords. Not in secrets/, as it changes with
+  # the people, which is no reason to make the others anew.
+  dex-config: { file: ./dex/config.yaml }
+
+networks:
+  front:
+  # With no way out, or in.
+  back: { internal: true }
+  dex: { internal: true }
+
+volumes:
+  caddy-data:
+  caddy-config:
+  postgres:
+  dex:

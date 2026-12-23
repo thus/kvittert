@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Makes the keys that scripts/publish signs images with, and that servers
+# check them by, once, on the machine that publishes:
+#
+#   scripts/cosign-key [directory]
+#
+# The private key, cosign.key, encrypted with a password that it asks for
+# (or COSIGN_PASSWORD), stays in the directory, ~/.config/ledger if
+# not given. The public key, cosign.pub, is put there and in
+# deploy/server/cosign.pub, which servers check with: commit it, and send it
+# to the servers as deploy/server/README.md tells.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+# Its digest is kept up to date by scripts/pin-images.
+COSIGN_IMAGE=ghcr.io/sigstore/cosign/cosign:v3.1.7@sha256:14c59b6bf8c81a92558aef3628978860e0ca4997797cff8d1bb363d61266134d
+
+if (($# > 1)) || [[ ${1:-} == -* ]]; then
+    echo "usage: $0 [directory]" >&2
+    exit 2
+fi
+dir=${1:-$HOME/.config/ledger}
+if [[ -e $dir/cosign.key ]]; then
+    echo "There is a key in $dir/cosign.key already. Images signed with it would no longer be" >&2
+    echo "taken by the servers with another: move it away first if a new one is what you want." >&2
+    exit 1
+fi
+if [[ -z ${COSIGN_PASSWORD+set} ]]; then
+    read -rsp 'A password for the key: ' COSIGN_PASSWORD
+    echo
+    read -rsp 'Again: ' again
+    echo
+    if [[ $again != "$COSIGN_PASSWORD" ]]; then
+        echo "The two are not the same. Nothing is made." >&2
+        exit 1
+    fi
+fi
+export COSIGN_PASSWORD
+
+mkdir -p "$dir"
+chmod 700 "$dir"
+dir=$(realpath -- "$dir")
+docker run --rm --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp -e HOME=/tmp --network none \
+    --cap-drop ALL --security-opt no-new-privileges -e COSIGN_PASSWORD -v "$dir:/keys" -w /keys \
+    "$COSIGN_IMAGE" generate-key-pair >/dev/null
+chmod 600 "$dir/cosign.key"
+cp "$dir/cosign.pub" deploy/server/cosign.pub
+echo "Made $dir/cosign.key, which scripts/publish signs with. Keep a copy of it and its"
+echo "password safe, apart from each other. Commit deploy/server/cosign.pub, the public key."

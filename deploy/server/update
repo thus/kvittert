@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Runs what APP_IMAGE in .env now is in its registry, if that is another
+# image than the one that runs: ./up runs it only if it is signed with the
+# key of COSIGN_PUBLIC_KEY, and backs up the database first. Does nothing if
+# the application is stopped. systemd/ has a timer for it.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+# The lock of ./up and ./restore.
+exec 9<.
+if ! flock -n 9; then
+    echo "Something else is being done here. Not updating now."
+    exit
+fi
+
+settings=$(docker compose config --environment)
+image=$(sed -n 's/^APP_IMAGE=//p' <<<"$settings")
+# With Dex, as ./up has it, for it to be looked at below too.
+if [[ $(sed -n 's/^DEX=//p' <<<"$settings") == 1 ]]; then export COMPOSE_PROFILES=dex; fi
+if [[ $image != */* ]]; then
+    echo "APP_IMAGE in $PWD/.env is to be an image in a registry, such as ghcr.io/owner/ledger:stable." >&2
+    exit 1
+fi
+app=$(docker compose ps -aq app)
+if [[ -z $app || $(docker inspect -f '{{.State.Status}}' "$app") == exited ]]; then
+    echo "The application is stopped. Not updating it; $PWD/up starts it."
+    exit
+fi
+
+if ! docker pull -q "$image" >/dev/null; then
+    echo "$image could not be pulled, so there are no updates. If this goes on, the token may have" >&2
+    echo "expired: run \"docker login ${image%%/*}\" with a new one." >&2
+    exit 1
+fi
+newest=$(docker image inspect -f '{{.Id}}' "$image")
+# Created is one that ./up was interrupted before it started, or could not.
+if [[ $(docker inspect -f '{{.Image}}' "$app") != "$newest" ||
+    $(docker inspect -f '{{.State.Status}}' "$app") == created ]]; then
+    echo "Checking and starting the newest $image."
+    # Which takes the lock itself.
+    flock -u 9
+    exec ./up
+fi
+
+# So that what does not work goes on being told of. What is starting is not
+# known yet: once it is done, it is healthy, or, if it does not start, it is
+# restarting between its tries, which a moment's look could miss, so it is
+# looked at until it is done, for a while. What has restarted meanwhile and
+# does not work at the end is restarting again and again.
+states() {
+    docker compose ps -aq | xargs -r docker inspect -f \
+        '{{index .Config.Labels "com.docker.compose.service"}} {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}-{{end}} {{.RestartCount}}'
+}
+look() {
+    if ! now=$(states); then
+        echo "The services could not be looked at; \"docker compose ps\" in $PWD may tell why." >&2
+        exit 1
+    fi
+}
+# Room for the backups to start (2 min), after the database (1 min).
+waited=200
+look
+first=$now
+end=$((SECONDS + waited))
+while grep -q ' starting [0-9]*$' <<<"$now" && ((SECONDS < end)); do
+    sleep 1
+    look
+done
+troubles=$(while read -r service status health restarts; do
+    [[ -n $service ]] || continue
+    case $status/$health in
+    running/healthy | running/-) continue ;;
+    esac
+    before=$(awk -v s="$service" '$1 == s { print $4 }' <<<"$first")
+    if [[ -n $before && $restarts != "$before" ]]; then
+        echo "$service is restarting again and again"
+        continue
+    fi
+    case $status/$health in
+    running/starting) echo "$service is still starting after $waited seconds" ;;
+    running/*) echo "$service is running and $health" ;;
+    *) echo "$service is $status" ;;
+    esac
+done <<<"$now")
+if [[ -n $troubles ]]; then
+    echo "The newest image is here, but not all of it works:" >&2
+    echo "$troubles" >&2
+    echo "\"docker compose logs\" in $PWD, with the name, may tell why." >&2
+    exit 1
+fi

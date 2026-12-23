@@ -248,8 +248,9 @@ outlast a restart, and there can be only one server.
 ## Keeping data
 
 Receipts are in the database, so that one backup has everything. The nightly backup and restore are those of
-Årshjul's server setup. Nothing is deleted for five years after the end of a year, as the bookkeeping act asks of
-those it covers. Whether it covers a small FAU is not settled, but five years is a sensible rule regardless.
+`deploy/server`, which is Årshjul's server setup, but for what only Årshjul needs. Nothing is deleted for five
+years after the end of a year, as the bookkeeping act asks of those it covers. Whether it covers a small FAU is
+not settled, but five years is a sensible rule regardless.
 
 ## What to build, in order
 
@@ -258,6 +259,6 @@ those it covers. Whether it covers a small FAU is not settled, but five years is
 3. Outlays and payments, transfers, numbers, and transactions from the bank's file.
 4. Reports, and checking against the bank.
 5. Budget, closing a year, and the auditor's ZIP.
-6. Server setup with backups.
+6. Server setup with backups. Done, before 5.
 
 Later: a choice of organization, links to Årshjul, and fetching transactions through a licensed go-between.

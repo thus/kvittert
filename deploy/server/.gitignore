@@ -1,0 +1,7 @@
+# What is of this server alone.
+/.env
+/secrets/
+# The people of Dex, and its configuration (./dex-user).
+/dex/
+# Local changes to compose.yaml, if any.
+/compose.override.yaml

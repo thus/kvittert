@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Puts the database back as it was in a backup:
+#
+#   deploy/server/restore [--yes] ~/ledger-backups/ledger-….dump
+#
+# The server is stopped meanwhile. What is there now is backed up first, and
+# only replaced once all of the backup is read: if anything fails, all is as
+# it was. --yes does it without asking.
+#
+# What is in a backup is SQL, which is run: restore only backups of your own.
+# It runs as the server's role, which is no superuser, and what it makes is
+# that role's, whoever had it in the backup.
+set -euo pipefail
+
+yes=false
+if [[ ${1:-} == --yes ]]; then
+    yes=true
+    shift
+fi
+if (($# != 1)) || [[ $1 == -* ]]; then
+    echo "usage: $0 [--yes] backup" >&2
+    exit 2
+fi
+dump=$(realpath -- "$1")
+cd "$(dirname "$0")"
+
+in_postgres() { docker compose exec -T postgres "$@"; }
+# Of the superuser, who goes only into the database postgres here, with the
+# path of the system alone, as in ./up.
+options='-c search_path=pg_catalog,pg_temp'
+sql() {
+    docker compose exec -T -e PGOPTIONS="$options -c client_min_messages=warning" postgres \
+        psql -X -q -At -v ON_ERROR_STOP=1 -U postgres -d postgres -c "$1"
+}
+
+if ! in_postgres pg_restore --list <"$dump" >/dev/null 2>&1; then
+    echo "$dump is not a whole backup. Nothing is changed." >&2
+    exit 1
+fi
+
+if ! $yes; then
+    echo "This replaces all that is in the accounts with $dump,"
+    echo "from $(date -r "$dump" '+%Y-%m-%d %H:%M'). What is there now is backed up first."
+    read -rp 'Type "restore" to go on: ' answer
+    if [[ $answer != restore ]]; then
+        echo "Nothing is changed."
+        exit 1
+    fi
+fi
+
+# One at a time, also with ./up and ./update: the lock is on the directory.
+exec 9<.
+if ! flock -n 9; then
+    echo "Waiting for something else that is being done here." >&2
+    flock 9
+fi
+
+# Whatever happens, also if the terminal is gone, the server starts again.
+before=
+back() {
+    set +e
+    trap '' HUP INT TERM PIPE
+    docker compose --progress quiet start app
+    sql 'drop database if exists ledger_restored'
+    if [[ $(sql "select count(*) from pg_database where datname = 'ledger_replaced'") == 1 ]]; then
+        echo "Interrupted, but the backup is in place. What was there is in $before." >&2
+    else
+        echo "It failed. The database is as it was." >&2
+    fi
+}
+# Left by one that did not start with its backup. It is in a backup too.
+sql 'drop database if exists ledger_replaced'
+trap back EXIT
+docker compose --progress quiet stop app
+before=$(docker compose --progress quiet run --rm --no-deps -T backup now)
+echo "Backed up what was there as $before."
+
+# Into a database of its own: what newer versions have added would be left
+# in the present one, and in the way of their migrations.
+sql 'drop database if exists ledger_restored'
+sql 'create database ledger_restored owner ledger'
+in_postgres pg_restore -U ledger -d ledger_restored --no-owner --no-acl \
+    --exit-on-error --single-transaction <"$dump"
+# Both or neither, with the connections there may be to the old one ended.
+docker compose exec -T -e PGOPTIONS="$options" postgres \
+    psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres >/dev/null <<'SQL'
+select pg_terminate_backend(pid) from pg_stat_activity where datname = 'ledger';
+begin;
+alter database ledger rename to ledger_replaced;
+alter database ledger_restored rename to ledger;
+commit;
+SQL
+trap - EXIT
+
+if ! docker compose up -d --wait app; then
+    echo "The backup is in place, but the server does not start with it. If the backup is" >&2
+    echo "from a newer version, deploy that version. What was there is in $before." >&2
+    docker compose logs --tail 10 app >&2
+    exit 1
+fi
+sql 'drop database ledger_replaced'
+echo "Restored $dump."

@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# Builds the image of the commit checked out, signs it, and pushes it to a
+# registry, for servers that update themselves from it
+# (deploy/server/README.md):
+#
+#   scripts/publish [--skip-image-updates] ghcr.io/owner/ledger [platform]
+#
+# First it looks for fixes of the images it is built and run with, by
+# scripts/pin-images --release, and stops if there are, for them to be
+# committed; --skip-image-updates goes on without.
+#
+# It gets two tags: the commit, to go back to, and then stable, which is what
+# the servers follow: they run it within minutes, once they have checked its
+# signature. The platform is linux/amd64 if not given. `docker login` to the
+# registry first.
+#
+# It is signed with cosign, by the key that scripts/cosign-key made,
+# ~/.config/ledger/cosign.key or COSIGN_KEY, whose password is asked
+# for, or is COSIGN_PASSWORD. The signature is pushed beside the image, and
+# not to the public transparency log. With it is signed when it was
+# published, by which the servers refuse to go back to an older one that is
+# pushed as stable again, unless told to (deploy/server/up --allow-older).
+# Cosign runs in a container, with the logins of DOCKER_CONFIG (~/.docker),
+# or of COSIGN_DOCKER_CONFIG if Docker keeps them in a credential store,
+# which the container cannot reach.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+# Its digest is kept up to date by scripts/pin-images.
+COSIGN_IMAGE=ghcr.io/sigstore/cosign/cosign:v3.1.7@sha256:14c59b6bf8c81a92558aef3628978860e0ca4997797cff8d1bb363d61266134d
+
+image_updates=true
+if [[ ${1:-} == --skip-image-updates ]]; then
+    image_updates=false
+    shift
+fi
+name=${1:-}
+platform=${2:-linux/amd64}
+if (($# < 1 || $# > 2)) || [[ $name != */* || ${name##*/} == *[:@]* || $name == -* ]]; then
+    echo "usage: $0 [--skip-image-updates] registry/owner/name [platform], without a tag" >&2
+    exit 2
+fi
+if [[ -n $(git status --porcelain) ]]; then
+    echo "The working tree has changes: commit or stash them, so that what is" >&2
+    echo "published is a commit." >&2
+    exit 1
+fi
+if $image_updates; then scripts/pin-images --release; fi
+key=${COSIGN_KEY:-$HOME/.config/ledger/cosign.key}
+if [[ ! -s $key ]]; then
+    echo "There is no key to sign with in $key: make one with scripts/cosign-key." >&2
+    exit 1
+fi
+key=$(realpath -- "$key")
+if [[ -z ${COSIGN_PASSWORD+set} ]]; then
+    COSIGN_PASSWORD=
+    if [[ -t 0 ]]; then
+        read -rsp "The password of $key: " COSIGN_PASSWORD
+        echo
+    fi
+fi
+export COSIGN_PASSWORD
+config=${COSIGN_DOCKER_CONFIG:-${DOCKER_CONFIG:-$HOME/.docker}}
+tmp=$(mktemp -d)
+commit=$(git rev-parse --short HEAD)
+trap 'rm -rf "$tmp"; docker image rm "$name:$commit" "$name:stable" >/dev/null 2>&1 || true' EXIT
+
+# Without a transparency log, or timestamps.
+printf '%s\n' '{"mediaType":"application/vnd.dev.sigstore.signingconfig.v0.2+json","rekorTlogConfig":{},"tsaConfig":{}}' \
+    >"$tmp/signing-config.json"
+cosign() {
+    local mounts=(-v "$key:/cosign.key:ro" -v "$tmp/signing-config.json:/signing-config.json:ro")
+    if [[ -d $config ]]; then mounts+=(-v "$config:/docker:ro" -e DOCKER_CONFIG=/docker); fi
+    docker run --rm --network host --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp -e HOME=/tmp \
+        --cap-drop ALL --security-opt no-new-privileges -e COSIGN_PASSWORD "${mounts[@]}" "$COSIGN_IMAGE" "$@"
+}
+# Before the build, as the password may be wrong.
+if ! cosign public-key --key /cosign.key >/dev/null; then
+    echo "The key in $key could not be read: is the password right?" >&2
+    exit 1
+fi
+
+echo "== Building the image of $commit for $platform"
+# As in scripts/deploy, with the label by which deploy/server/up removes the
+# images it replaces.
+git -c tar.umask=0022 archive HEAD | docker build -q --platform "$platform" --label ledger.deploy=true \
+    -t "$name:$commit" -t "$name:stable" - >/dev/null
+
+echo "== Pushing it to $name"
+docker push -q "$name:$commit" >/dev/null
+# What the registry has, which is what is signed and what the servers check.
+digest=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$name:$commit")
+if [[ ! $digest =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    echo "The registry did not tell the digest of $name:$commit, but: $digest" >&2
+    exit 1
+fi
+
+echo "== Signing $name@$digest"
+cosign sign --yes --key /cosign.key --signing-config /signing-config.json \
+    -a "ledger.published=$(date +%s)" "$name@$digest" >/dev/null
+
+# Last, so that what the servers get is signed, and can always be gone back to.
+docker push -q "$name:stable" >/dev/null
+echo "Published $name:$commit and :stable, $digest."

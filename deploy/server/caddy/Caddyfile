@@ -1,0 +1,57 @@
+# The proxy of deploy/server/compose.yaml. The hosts and the email come from
+# deploy/server/.env, by way of compose.yaml.
+#
+{
+	# "email ACME_EMAIL" if that is set, nothing if not; "local_certs", for
+	# certificates of Caddy's own, in scripts/server-test.
+	{$TLS_OPTION}
+	# Requests are not logged, nor told of in errors, as while the server is
+	# away: the links of invitations are secrets.
+	log {
+		format filter {
+			request delete
+		}
+	}
+	servers {
+		# Only TCP is let through to the server.
+		protocols h1 h2
+	}
+}
+
+{$APP_HOST} {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	# Dex, if DEX is on in .env: its address is the server's with /dex.
+	# Its pages set no security headers; the hash is of the script on its
+	# page of sign-in, which only greys the button out as the form is sent.
+	handle /dex/* {
+		header {
+			Content-Security-Policy "default-src 'self'; script-src 'self' 'sha256-8L66wXkInDnVEdLxlrsFPaRkqIpBKhVd5kdLxX6AvFk='; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+			Referrer-Policy no-referrer
+			X-Content-Type-Options nosniff
+		}
+		reverse_proxy dex:5556
+	}
+	# The server compresses, and sets its other security headers itself.
+	handle {
+		reverse_proxy app:8080 {
+			# Its connections to the server are closed while idle sooner
+			# than the server closes them, which it does after 30 seconds
+			# without the headers of a request: one closed as a request is
+			# sent on it would fail that request.
+			transport http {
+				keepalive 20s
+			}
+		}
+	}
+}
+
+# The other names only lead to APP_HOST, as sign-in and its cookies are of one
+# name. Not for good (301), which browsers would keep to also once another of
+# the names is APP_HOST.
+{$APP_ALIASES} {
+	header -Server
+	redir https://{$APP_HOST}{uri} 302
+}
