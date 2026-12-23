@@ -119,7 +119,12 @@ one. For anything else, the payment is reversed first. No payment is from before
 
 The treasurer downloads a CSV file in the online bank, chooses the account, and uploads it. The browser reads the
 file and shows what it found, and they can choose the columns themselves if it guessed wrong, as banks change
-these files without saying so. The server gets only day, text and amount.
+these files without saying so. The server gets only day, text and amount, and what the file has of its account:
+its number, and what there is on it after the last transaction.
+
+The first file of an account gives it its number, unless one has written it under Setup. From then on, its files
+choose the account by themselves, and a file of one account is refused for another. The number goes if that first
+file is undone, as it may have been of another account.
 
 Files may overlap. As the lines have no ID, they are counted: of those with the same day, text and amount, only as
 many are added as the file has more of than are there. Those from before the accounts begin, or of a day to come, are left out. An upload can be undone while none of its lines are linked.
@@ -127,11 +132,13 @@ many are added as the file has more of than are there. Those from before the acc
 For each line, the app suggests what it is:
 
 1. The outlays whose IDs are in the text, if they come to the amount.
-2. An entry of the same amount on that account within a few days, which no line is linked to, of the one whose name
+2. A transfer to or from the account of the organization whose number is in the text: the one that is recorded, as
+   from the file of the other account, or else a new one.
+3. An entry of the same amount on that account within a few days, which no line is linked to, of the one whose name
    is in the text.
-3. What is owed to the one whose name is in the text: the only outlay of that amount, or all of them together.
-4. Any other entry of the same amount on that account within a few days.
-5. The only unpaid outlay of that amount, unless the text has the name of someone else who is owed.
+4. What is owed to the one whose name is in the text: the only outlay of that amount, or all of them together.
+5. Any other entry of the same amount on that account within a few days.
+6. The only unpaid outlay of that amount, unless the text has the name of someone else who is owed.
 
 An outlay is not guessed for a text that has the ID of another. The file from DNB Bedrift may have no more than the
 name of who is paid, without the message, so the ID alone is not enough.
@@ -139,6 +146,16 @@ name of who is paid, without the message, so the ID alone is not enough.
 The treasurer confirms, or records the line as something new, with day, amount and account filled in. A line that
 is not for the accounts is set aside. An entry and its line must be of the same amount on the same account. If the
 entry is reversed, the line is again to be recorded.
+
+### Checking against the bank
+
+The file from DNB Bedrift has the balance it begins with, and what came in and went out. Together they are the
+balance at the end of the day of the last transaction, which is kept if the transactions that were read come to the
+same sum. "Disponibelt beløp" is not used, as it can have a credit or what is reserved.
+
+The page of the bank compares the latest balance of each account with the accounts of that day. If they differ, it
+tells what of: transactions not recorded, set aside, or recorded on a later day, and entries that the bank has on a
+later day, or that no transaction is linked to. What is left is unexplained: another opening balance, or transactions that are not uploaded.
 
 ### The ID
 
@@ -239,8 +256,8 @@ those it covers. Whether it covers a small FAU is not settled, but five years is
 1. Shared sign-in, server skeleton, Compose stacks for demo and tests, invitations and roles.
 2. Accounts, categories, activities, and entries with receipts and IDs.
 3. Outlays and payments, transfers, numbers, and transactions from the bank's file.
-4. Reports.
-5. Budget, checking against the bank, closing a year, and the auditor's ZIP.
+4. Reports, and checking against the bank.
+5. Budget, closing a year, and the auditor's ZIP.
 6. Server setup with backups.
 
 Later: a choice of organization, links to Årshjul, and fetching transactions through a licensed go-between.
