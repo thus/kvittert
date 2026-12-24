@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use crate::{
     AppState,
-    access::{self, Admitted},
+    access::{self, Admitted, usable},
     error::{Error, Result},
     language::Language,
 };
@@ -176,14 +176,15 @@ async fn invitation(
     State(state): State<AppState>,
     Path(token): Path<String>,
 ) -> Result<Json<Offer>> {
-    sqlx::query_as(
+    sqlx::query_as(concat!(
         "select o.name as organization, i.name, u.name as invited_by, i.treasurer,
                 i.administrator, i.expires_at
          from invitations i
               join organizations o on o.id = i.organization_id
               join users u on u.id = i.created_by
-         where i.token_hash = $1 and i.used_at is null and i.expires_at > now()",
-    )
+         where i.token_hash = $1 and ",
+        usable!()
+    ))
     .bind(hash(&token))
     .fetch_optional(&state.db)
     .await?

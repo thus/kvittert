@@ -5,11 +5,13 @@ import App from './App.vue'
 import InvitationPage from './components/InvitationPage.vue'
 import NoticePage from './components/NoticePage.vue'
 import SignInPage from './components/SignInPage.vue'
-import { router } from './router'
+import { makeRouter } from './router'
 import {
   invitationGone,
   invitationOf,
   ME,
+  ORGANIZATION,
+  placeOf,
   signedOutNotice,
   signInUrl,
   type Me,
@@ -78,7 +80,13 @@ async function start() {
     return
   }
   setLanguage(me.language)
-  createApp(App).provide(ME, me).use(router).mount('#app')
+  const { organization, instead } = placeOf(pathname, me.organizations)
+  if (instead) window.history.replaceState(window.history.state, '', instead + search)
+  createApp(App)
+    .provide(ME, me)
+    .provide(ORGANIZATION, organization)
+    .use(makeRouter(organization))
+    .mount('#app')
 }
 
 start().catch((error: unknown) => {

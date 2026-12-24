@@ -87,7 +87,7 @@ function startChange(person: Person) {
 /** Tells of a change to someone. One's own changes what else one is shown, which is loaded anew. */
 async function changed(person: Person, told: 'changed' | 'removed') {
   if (person.id === me.id) {
-    window.location.assign('/')
+    window.location.assign(told === 'removed' ? '/' : `/${own}/`)
     return
   }
   done.value = () => t[told](person.name)
@@ -189,7 +189,13 @@ async function withdraw(invitation: Invitation) {
         </ul>
       </section>
     </div>
-    <InviteDialog v-if="inviting" :organization="own" @made="reload" @close="inviting = false" />
+    <InviteDialog
+      v-if="inviting"
+      :organization="own"
+      :first="null"
+      @made="reload"
+      @close="inviting = false"
+    />
     <MemberDialog
       v-if="changing"
       :organization="own"

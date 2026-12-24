@@ -295,19 +295,18 @@ impl App {
         format!("/api/organizations/{}", made["id"].as_str().unwrap())
     }
 
-    /// The path of an organization that the UI has no way to make yet, with
-    /// `user` as its administrator.
+    /// The path of one more organization of `user`, who may make them.
     async fn another_organization(&self, user: &User) -> String {
-        let id: Uuid = sqlx::query_scalar(
-            "with made as (insert into organizations (name) values ('FAU Lia') returning id)
-             insert into members (organization_id, user_id, treasurer, administrator)
-             select id, $1, false, true from made returning organization_id",
-        )
-        .bind(self.id(user).await.parse::<Uuid>().unwrap())
-        .fetch_one(&self.db)
-        .await
-        .unwrap();
-        format!("/api/organizations/{id}")
+        self.organization_of(user, "FAU Lia").await
+    }
+
+    /// The path of a new organization for someone else, and the token of the
+    /// link for them.
+    async fn organization_for(&self, by: &User, administrator: &str) -> (String, String) {
+        let new = json!({"name": "FAU Bakken", "administrator": administrator});
+        let made = self.post(by, "/api/organizations", new).await.ok().json();
+        let path = format!("/api/organizations/{}", made["id"].as_str().unwrap());
+        (path, token_of(&made["invitation"]))
     }
 
     /// Invites `name` with `roles`, and returns the link's token.
@@ -317,10 +316,7 @@ impl App {
             .await
             .ok()
             .json();
-        let url = made["url"].as_str().unwrap();
-        url.strip_prefix("http://ledger.test/invite/")
-            .unwrap()
-            .to_owned()
+        token_of(&made)
     }
 
     /// Has `name` join by an invitation of `by`.
@@ -346,6 +342,14 @@ impl App {
             .await
             .unwrap()
     }
+}
+
+/// The token in the link of an invitation, as it is `made`.
+fn token_of(made: &Value) -> String {
+    let url = made["url"].as_str().unwrap();
+    url.strip_prefix("http://ledger.test/invite/")
+        .unwrap()
+        .to_owned()
 }
 
 /// `roles` are treasurer and administrator.
@@ -667,22 +671,171 @@ async fn an_email_no_longer_configured_makes_no_organizations() {
 }
 
 #[tokio::test]
-async fn there_is_one_organization() {
-    let two = |config: &mut Config| config.operator_emails.push("bo@ledger.test".to_owned());
-    with_config(two, async |app| {
-        let (ada, bo) = (app.sign_in("ada").await, app.sign_in("bo").await);
-        let new = || json!({"name": "FAU"});
-        // Until one can choose between them, also as two make it at once.
-        let (first, second) = tokio::join!(
-            app.post(&ada, "/api/organizations", new()),
-            app.post(&bo, "/api/organizations", new())
+async fn one_can_be_in_several_organizations() {
+    with_app(async |app| {
+        let (ada, path) = app.organization().await;
+        let other = app.another_organization(&ada).await;
+        let kari = app.join(&ada, &path, "kari", TREASURER).await;
+        let token = app.invite(&ada, &other, "Kari", ADMINISTRATOR).await;
+        let query = format!("invitation={token}");
+        let (_, again) = app.sign_in_by("kari", &query).await;
+        assert!(again.is_some());
+
+        let me = app.get(&kari, "/api/me").await.ok().json();
+        let mine: Vec<_> = me["organizations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|each| (each["name"].clone(), each["administrator"].clone()))
+            .collect();
+        assert_eq!(
+            mine,
+            [
+                (json!("FAU Lia"), json!(true)),
+                (json!("FAU Solbakken"), json!(false))
+            ]
         );
-        let mut statuses = [first.status.as_u16(), second.status.as_u16()];
-        statuses.sort_unstable();
-        assert_eq!(statuses, [201, 409]);
-        app.post(&bo, "/api/organizations", new())
+        app.people(&kari, &other).await;
+        app.get(&kari, &format!("{path}/people"))
             .await
-            .refused(409, "organization_exists");
+            .refused(403, "not_allowed");
+
+        // Out of one is not out of the other, nor signed out.
+        let member = format!("{path}/members/{}", app.id(&kari).await);
+        app.delete(&ada, &member).await.ok();
+        app.get(&kari, &format!("{path}/books"))
+            .await
+            .refused(404, "not_found");
+        app.get(&kari, &format!("{other}/books")).await.ok();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn who_makes_one_for_others_has_no_way_into_it() {
+    with_app(async |app| {
+        let ada = app.sign_in("ada").await;
+        let waiting = async || app.get(&ada, "/api/organizations").await.ok().json();
+        let (path, lost) = app.organization_for(&ada, "Kari").await;
+        assert_eq!(waiting().await[0]["name"], "FAU Bakken");
+        assert_eq!(waiting().await[0]["invited"], "Kari");
+        assert_eq!(waiting().await[0]["expired"], false);
+
+        // A new link is in place of the one before.
+        let first = format!("{path}/first-invitation");
+        let made = app.post(&ada, &first, json!({"name": "Kari"})).await.ok();
+        let token = token_of(&made.json());
+        let gone = app.sign_in_by("kari", &format!("invitation={lost}")).await;
+        assert!(gone.1.is_none());
+        let (_, kari) = app.sign_in_by("kari", &format!("invitation={token}")).await;
+        let kari = kari.unwrap();
+        assert_eq!(
+            app.people(&kari, &path).await["members"][0]["administrator"],
+            true
+        );
+
+        // From now on it is as if it were not there.
+        assert_eq!(waiting().await, json!([]));
+        app.post(&ada, &first, json!({"name": "Ada"}))
+            .await
+            .refused(404, "not_found");
+        app.delete(&ada, &path).await.refused(404, "not_found");
+        for route in ["books", "people"] {
+            app.get(&ada, &format!("{path}/{route}"))
+                .await
+                .refused(404, "not_found");
+        }
+        let me = app.get(&ada, "/api/me").await.ok().json();
+        assert_eq!(me["organizations"], json!([]));
+
+        // Only who is named makes them, or knows which there are to come.
+        app.post(&kari, &first, json!({"name": "Bo"}))
+            .await
+            .refused(403, "not_allowed");
+        app.delete(&kari, &path).await.refused(403, "not_allowed");
+        app.get(&kari, "/api/organizations")
+            .await
+            .refused(403, "not_allowed");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn who_comes_to_one_shuts_out_who_made_it_at_once() {
+    with_app(async |app| {
+        let ada = app.sign_in("ada").await;
+        for turn in 0..6 {
+            let (path, token) = app.organization_for(&ada, "Kari").await;
+            let (callback, cookie) = app
+                .start(&format!("kari{turn}"), &format!("invitation={token}"))
+                .await;
+            let change = async {
+                if turn % 2 == 0 {
+                    app.delete(&ada, &path).await
+                } else {
+                    let first = format!("{path}/first-invitation");
+                    app.post(&ada, &first, json!({"name": "Ada"})).await
+                }
+            };
+            // Both wait for this, and then for each other.
+            let held = app.hold("select from organizations for update");
+            let (changed, (_, kari), ()) =
+                tokio::join!(change, app.come_back(&callback, &cookie), held);
+            // One or the other, and never both.
+            if kari.is_some() {
+                changed.refused(404, "not_found");
+            } else {
+                changed.ok();
+            }
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn one_that_nobody_came_to_can_be_withdrawn() {
+    with_app(async |app| {
+        let ada = app.sign_in("ada").await;
+        let (path, token) = app.organization_for(&ada, "Kari").await;
+        app.delete(&ada, &path).await.ok();
+        app.delete(&ada, &path).await.refused(404, "not_found");
+        app.post(
+            &ada,
+            &format!("{path}/first-invitation"),
+            json!({"name": "Kari"}),
+        )
+        .await
+        .refused(404, "not_found");
+        let list = app.get(&ada, "/api/organizations").await.ok().json();
+        assert_eq!(list, json!([]));
+        let (_, kari) = app.sign_in_by("kari", &format!("invitation={token}")).await;
+        assert!(kari.is_none());
+
+        // The link of who may no longer make any is of no use.
+        let (_, token) = app.organization_for(&ada, "Kari").await;
+        let offer = format!("/auth/invitations/{token}");
+        app.look(&offer).await.ok();
+        forget_operators(&app.db, &[]).await.unwrap();
+        app.look(&offer).await.refused(404, "not_found");
+        let by = format!("invitation={token}");
+        assert!(app.sign_in_by("kari", &by).await.1.is_none());
+
+        // Whoever else may make them sees that there is none.
+        let bo: Uuid = sqlx::query_scalar(
+            "insert into users (issuer, subject, provider, name, email_verified, language)
+             values ('elsewhere', 'bo', 'oidc', 'bo', false, 'nb') returning id",
+        )
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+        sqlx::query("update invitations set created_by = $1")
+            .bind(bo)
+            .execute(&app.db)
+            .await
+            .unwrap();
+        let ada = app.sign_in("ada").await;
+        let list = app.get(&ada, "/api/organizations").await.ok().json();
+        assert_eq!(list[0]["invited"], Value::Null);
     })
     .await;
 }

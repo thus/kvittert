@@ -45,7 +45,7 @@ export async function invite(page: Page, name: string, roles: string[]): Promise
   return link
 }
 
-/** The page called `name`, by the menu. */
+/** The page called `name`, by the menu. Of who is in one organization alone. */
 export async function goTo(page: Page, name: string) {
   await page.goto('/')
   await banner(page).getByRole('link', { name, exact: true }).click()

@@ -23,11 +23,40 @@ export function useMe(): Me {
   return me
 }
 
+/** Where the list of all that one has access to is. */
+export const ALL = '/ledgers'
+
+/** What `pathname` is of: an organization, whose addresses all begin with its ID, or none. */
+export interface Place {
+  organization?: Organization
+  /** Where one is to be instead. */
+  instead?: string
+}
+
+/** An address that says no organization is of the only one there is, if there is but one. */
+export function placeOf(pathname: string, organizations: Organization[]): Place {
+  const [, first = ''] = pathname.split('/')
+  const organization = organizations.find(({ id }) => id === first)
+  if (organization) return { organization }
+  const [only, ...others] = organizations
+  // One that is of another, which one has no access to, is not of this.
+  if (
+    !only ||
+    others.length > 0 ||
+    pathname.replace(/\/$/, '') === ALL ||
+    /^[\da-f-]{36}$/i.test(first)
+  )
+    return {}
+  return { organization: only, instead: `/${only.id}${pathname}` }
+}
+
+export const ORGANIZATION: InjectionKey<Organization | undefined> = Symbol('organization')
+
 /**
- * The organization whose accounts are shown: the only one there is for now. None for who has yet to
- * make it. A choice is to come with a second.
+ * The organization whose accounts are shown, which main.ts provides by the address. To go to
+ * another loads the page anew, so that nothing of the one is left in the other.
  */
-export const useOrganization = (): Organization | undefined => useMe().organizations[0]
+export const useOrganization = (): Organization | undefined => inject(ORGANIZATION, undefined)
 
 /** A provider one can sign in with, as the server lists them. */
 export interface SignInOption {

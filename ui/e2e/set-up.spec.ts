@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test'
 import { banner, expectSound, fillSignIn } from './pages.ts'
 
 test('makes the organization, by who the configuration names', async ({ page }) => {
+  // Where there is none yet, whichever address one has.
   await page.goto('/')
   await fillSignIn(page, 'ada')
   await expect(banner(page).getByText('Ada Admin')).toBeVisible()
@@ -20,10 +21,10 @@ test('makes the organization, by who the configuration names', async ({ page }) 
   await name.fill('FAU Solbakken')
   await page.getByRole('button', { name: 'Opprett' }).click()
 
-  await expect(page).toHaveURL('/people')
+  await expect(page).toHaveURL(/^[^?]*\/[\da-f-]{36}\/people$/)
   await expect(page.getByText('Du er den eneste som har tilgang.')).toBeVisible()
   await expectSound(page)
-  await banner(page).getByRole('link', { name: 'Regnskap' }).click()
+  await banner(page).getByRole('link', { name: 'Regnskap', exact: true }).click()
   await expect(page.getByRole('heading', { level: 1, name: 'FAU Solbakken' })).toBeVisible()
   await expect(page.getByText('Regnskapet føres av kassereren')).toBeVisible()
   await expectSound(page)

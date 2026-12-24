@@ -3,6 +3,7 @@ import { expect, test } from 'vitest'
 import {
   acceptWith,
   invitationOf,
+  placeOf,
   providerLabel,
   providerName,
   signedOutNotice,
@@ -56,4 +57,27 @@ test('signing in with a provider keeps where one was going', () => {
   const password = { id: 'oidc', name: null, kind: 'password' } as const
   expect(providerLabel('oidc', password)).toBe('Brukernavn og passord')
   expect(providerName('oidc', { ...password, name: 'Gjester' })).toBe('Gjester')
+})
+
+test('an address is of the organization it begins with', () => {
+  const of = (digit: string) => ({
+    id: `${digit.repeat(8)}-0000-4000-8000-000000000000`,
+    name: digit,
+    treasurer: false,
+    administrator: false,
+  })
+  const [a, b] = [of('a'), of('b')]
+  expect(placeOf(`/${b.id}/entries`, [a, b])).toEqual({ organization: b })
+  expect(placeOf(`/${b.id}`, [b])).toEqual({ organization: b })
+  // Not of the only one, if it is of another.
+  expect(placeOf(`/${b.id}/entries`, [a])).toEqual({})
+  // One that is of none is of the only one, but never of one of several.
+  expect(placeOf('/entries/new', [a])).toEqual({
+    organization: a,
+    instead: `/${a.id}/entries/new`,
+  })
+  expect(placeOf('/', [a])).toEqual({ organization: a, instead: `/${a.id}/` })
+  for (const path of ['/', '/entries']) expect(placeOf(path, [a, b])).toEqual({})
+  for (const path of ['/ledgers', '/ledgers/']) expect(placeOf(path, [a])).toEqual({})
+  expect(placeOf('/', [])).toEqual({})
 })

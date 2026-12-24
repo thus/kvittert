@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, useId, useTemplateRef, watchEffect } from 'vue'
 
-import { api, ApiError } from '../api'
+import { api, ApiError, type MadeOrganization } from '../api'
 import { followFocus } from '../focus'
+import { ALL } from '../session'
 import { errorText, t } from '../text'
 import { useAction } from '../useLoad'
 
-/** Where the organization is made, by who may and has none. */
+/** Where one makes an organization of one's own, who may and has none. */
 const id = useId()
 const field = useTemplateRef<HTMLInputElement>('field')
 const name = ref('')
@@ -21,9 +22,9 @@ watchEffect(() => {
 
 async function make() {
   await run(async () => {
-    await api.post('/api/organizations', { name: name.value })
+    const { id } = await api.post<MadeOrganization>('/api/organizations', { name: name.value })
     // With who is signed in asked for anew, as a member of it. Busy until then.
-    window.location.replace('/people')
+    window.location.replace(`/${id}/people`)
     await new Promise(() => undefined)
   })
   if (wrongName.value) field.value?.focus()
@@ -55,5 +56,8 @@ async function make() {
         <button type="submit" class="btn primary" :aria-disabled="busy">{{ t.setUp.make }}</button>
       </div>
     </form>
+    <p>
+      {{ t.setUp.forOthers }} <RouterLink :to="ALL">{{ t.organizations.all }}</RouterLink>
+    </p>
   </main>
 </template>

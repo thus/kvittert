@@ -22,7 +22,7 @@ and the settings, which begin with `LEDGER_`.
 | Year                 | The school year, from 1 August to 31 July, called 2026/27. The first month is a setting |
 | Transactions         | A CSV file from DNB's online bank, uploaded by the treasurer                            |
 | Vipps                | An account of its own, as the money reaches the bank some days later                    |
-| Organizations        | One for now, but each table belongs to an organization from the start                   |
+| Organizations        | Several, each with accounts and people of its own. One is all most people ever see      |
 | When things count    | On the day of the purchase or sale. What is owed to those who paid is a debt until then |
 | History              | What is posted is never changed or deleted, but reversed and recorded again             |
 
@@ -233,13 +233,24 @@ finding an ID must work well on a phone.
 
 ## Several organizations
 
-Only one is shown for now, with nothing in the UI about others. But each table has its organization, and foreign
-keys include it, so that nothing can refer across. Roles are of a person in an organization. Every request is
-checked against it, and tests try each one from another organization. A choice of organization is added to the UI
-when there is a second, and until then the server refuses to make one.
+Other school parent boards can keep their accounts in the same installation. Each table has its organization,
+and foreign keys include it, so that nothing can refer across. Roles are of a person in an organization. Every
+request is checked against it, and tests try each one from another organization.
 
-This differs from Årshjul, which has one organization for each installation. Adding it later would mean
-rewriting accounts that are meant never to change.
+**Which one is in the address**: all pages of an organization begin with its ID, and its name is at the top of
+each. To go to another loads the page anew, so that nothing of the one is left in the other. An address without
+an ID is of the only one that someone has access to. Who has several chooses at `/ledgers`.
+
+**Made by who runs the server**, those in `LEDGER_OPERATOR_EMAILS`, for themselves or for someone else. In the
+latter case they get a link for its first administrator, and never have access themselves. Until that is used,
+they can make a new link in place of it, or withdraw the organization. After that they do not even see that it
+is there. Whoever runs the server could still read the database and its backups, so it takes an agreement with
+the others on how their data is handled.
+
+Not made yet: deleting all that is of an organization that leaves. A backup is of all of them, and so is
+restoring it.
+
+This differs from Årshjul, which has one organization for each installation.
 
 ## Sign-in
 
@@ -268,4 +279,4 @@ not settled, but five years is a sensible rule regardless.
 5. Budget, and closing a year.
 6. Server setup with backups. Done, before 5.
 
-Later: a choice of organization, links to Årshjul, and fetching transactions through a licensed go-between.
+Later: deleting an organization, links to Årshjul, and fetching transactions through a licensed go-between.

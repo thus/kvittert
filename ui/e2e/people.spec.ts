@@ -60,7 +60,7 @@ test('lets Kari in, who then keeps the accounts but not the people', async ({ pa
   await expectSound(kari)
   await kari.getByRole('link', { name: 'Logg inn med organisasjonskonto' }).click()
   await fillSignIn(kari, 'kari')
-  await expect(kari).toHaveURL('/')
+  await expect(kari).toHaveURL(/\/[\da-f-]{36}\/$/)
   await expect(kari.getByRole('heading', { level: 1, name: 'FAU Solbakken' })).toBeVisible()
   await expect(banner(kari).getByRole('link', { name: 'Personer' })).toHaveCount(0)
   await kari.goto('/people')
@@ -187,7 +187,7 @@ test('starts anew as one changes what one may do', async ({ page }) => {
   // Who else is an administrator depends on the other tests.
   await page.route('**/members/*', (route) => route.fulfill({ status: 204 }))
   await dialog.getByRole('button', { name: 'Lagre' }).click()
-  await expect(page).toHaveURL('/')
+  await expect(page).toHaveURL(/\/[\da-f-]{36}\/$/)
   await expect(page.getByRole('heading', { level: 1, name: 'FAU Solbakken' })).toBeVisible()
 })
 
@@ -202,7 +202,7 @@ test('makes the organization once, however often one asks', async ({ page }) => 
     return route.fulfill({ status: 201, json: { id: 'made' } })
   })
   // The page it leads to is slow to come.
-  await page.route('/people', async (route) => {
+  await page.route('/made/people', async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 500))
     await route.continue()
   })
@@ -216,16 +216,4 @@ test('makes the organization once, however often one asks', async ({ page }) => 
   // What is made is not among those of `/api/me` above.
   await expect(page.getByRole('heading', { name: 'Finnes ikke' })).toBeVisible()
   expect(asked).toBe(1)
-})
-
-test('tells an operator from outside that there is an organization', async ({ page }) => {
-  await page.route('/api/me', async (route) => {
-    const me = (await (await route.fetch()).json()) as object
-    await route.fulfill({ json: { ...me, organizations: [] } })
-  })
-  await page.goto('/')
-  await page.getByLabel('Navn på organisasjonen').fill('En til')
-  await page.getByRole('button', { name: 'Opprett' }).click()
-  await expect(page.getByRole('alert')).toContainText('Det finnes allerede en organisasjon')
-  await expectSound(page)
 })

@@ -46,8 +46,8 @@ impl Config {
         let operator_emails = providers.emails(vars, "OPERATOR_EMAILS")?;
         ensure!(
             !operator_emails.is_empty(),
-            "LEDGER_OPERATOR_EMAILS names nobody, so there would be nobody to make the \
-             organization and invite others"
+            "LEDGER_OPERATOR_EMAILS names nobody, so there would be nobody to make \
+             organizations and invite others"
         );
         Ok(Self {
             listen: vars.parsed("LISTEN", SocketAddr::from(([127, 0, 0, 1], 8080)))?,

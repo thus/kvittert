@@ -53,6 +53,21 @@ export interface MadeInvitation {
   expiresAt: string
 }
 
+export interface MadeOrganization {
+  id: string
+  /** For its administrator, if that is someone else. */
+  invitation: MadeInvitation | null
+}
+
+/** One that waits for its first administrator, as those who may make them see it. */
+export interface WaitingOrganization {
+  id: string
+  name: string
+  invited: string | null
+  expiresAt: string | null
+  expired: boolean
+}
+
 /** What whoever has an invitation's link is told of it. */
 export type Offer = Roles & {
   organization: string

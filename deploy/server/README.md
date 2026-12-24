@@ -102,7 +102,7 @@ where what the server could have put in its way would run as the superuser.
 
 Someone is known by the account they sign in with, at its provider. The same person at another provider is
 someone else, who needs an invitation of their own. **Nothing here lets anyone in if no administrator is left**,
-not `OPERATOR_EMAILS` either, once there is an organization. So have two administrators, best at different
+not `OPERATOR_EMAILS` either, once someone has come to an organization. So have two administrators, best at different
 providers, and make new invitations, and have them used, before you:
 
 - turn off a provider that an administrator signs in with;
@@ -291,8 +291,12 @@ Commands are for the server, in `~/ledger/deploy/server`.
   made as it was replaced, and run `./up`. **What was entered since the update is lost**, but for in the backup
   that `restore` makes.
 - **Change settings**: edit `.env` or what is in `secrets/`, and run `./up`. Who has access is on the page
-  _Personer_, not here. `OPERATOR_EMAILS` says who may make the organization, and is not to be empty: once there
-  is one, those named can sign in, but see nothing of it unless they are on that page.
+  _Personer_, not here. `OPERATOR_EMAILS` says who may make organizations, and is not to be empty. Those named
+  can sign in, but see nothing of an organization unless they are on that page of it.
+- **Let others in**, such as the parents of another school: as one of `OPERATOR_EMAILS`, go to _Alle regnskap_,
+  make one for them, and send the link to who is to run it. You have no access to it in the application, but
+  who has the server can read the database and its backups: agree with them on how their data is handled.
+  Backups are of all organizations at once, and `restore` puts all of them back.
 - **See how it is**: `docker compose ps`. All are to be `healthy`. If `backup` is not, there is no backup of the
   last day, and `docker compose logs backup` tells why. `https://ledger.example.com/readyz` answers 200
   while the application and its database work, for a service that watches it.

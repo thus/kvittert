@@ -2,19 +2,22 @@
 import { computed, nextTick, ref, useId, useTemplateRef } from 'vue'
 
 import { api, ApiError, type MadeInvitation, type Roles } from '../api'
-import { errorText, formatMoment, t } from '../text'
+import { errorText, t } from '../text'
 import { useDialog } from '../useDialog'
 import { useAction } from '../useLoad'
+import InvitationLink from './InvitationLink.vue'
 import RoleFields from './RoleFields.vue'
 
-/** Makes an invitation, and then shows its link, which is told only once. */
-const { organization } = defineProps<{ organization: string }>()
+/**
+ * Makes an invitation, and then shows its link, which is told only once. With `first`, for whoever
+ * is to be the first administrator of one that waits for them, in place of the one it was for.
+ */
+const { organization, first } = defineProps<{ organization: string; first: string | null }>()
 const emit = defineEmits<{ close: []; made: [] }>()
 
 const id = useId()
 const field = useTemplateRef<HTMLInputElement>('field')
-const address = useTemplateRef<HTMLInputElement>('address')
-const name = ref('')
+const name = ref(first ?? '')
 const roles = ref<Roles>({ treasurer: false, administrator: false })
 const made = ref<MadeInvitation>()
 const { busy, error, run } = useAction()
@@ -24,42 +27,25 @@ const { hold, closed, close } = useDialog(busy, () => {
 const wrongName = computed(
   () => error.value instanceof ApiError && ['required', 'too_long'].includes(error.value.code),
 )
-const copied = ref<'yes' | 'no'>()
 
 async function make() {
-  const body = { name: name.value, ...roles.value }
+  const [route, body] =
+    first !== null
+      ? ['first-invitation', { name: name.value }]
+      : ['invitations', { name: name.value, ...roles.value }]
   const ok = await run(async () => {
-    made.value = await api.post<MadeInvitation>(
-      `/api/organizations/${organization}/invitations`,
-      body,
-    )
+    made.value = await api.post<MadeInvitation>(`/api/organizations/${organization}/${route}`, body)
   })
   await nextTick()
-  if (!ok) {
-    if (wrongName.value) field.value?.focus()
-    return
-  }
-  emit('made')
-  address.value?.focus()
-  address.value?.select()
-}
-
-async function copy() {
-  copied.value = undefined
-  try {
-    await navigator.clipboard.writeText(made.value?.url ?? '')
-    copied.value = 'yes'
-  } catch {
-    copied.value = 'no'
-    address.value?.select()
-  }
+  if (ok) emit('made')
+  else if (wrongName.value) field.value?.focus()
 }
 </script>
 
 <template>
   <dialog ref="dialog" :aria-labelledby="`${id}-heading`" @cancel="hold" @close="closed">
     <form v-if="!made" class="stack" novalidate @submit.prevent="make">
-      <h2 :id="`${id}-heading`">{{ t.inviteTitle }}</h2>
+      <h2 :id="`${id}-heading`">{{ first !== null ? t.organizations.newLink : t.inviteTitle }}</h2>
       <p v-if="error && !wrongName" class="notice bad" role="alert">{{ errorText(error) }}</p>
       <div class="field">
         <label :for="`${id}-name`">{{ t.inviteWho }}</label>
@@ -77,7 +63,7 @@ async function copy() {
         />
         <p v-if="wrongName" :id="`${id}-error`" class="field-error small">{{ errorText(error) }}</p>
       </div>
-      <RoleFields v-model="roles" />
+      <RoleFields v-if="first === null" v-model="roles" />
       <div class="actions">
         <button type="button" class="btn" :aria-disabled="busy" @click="close">
           {{ t.cancel }}
@@ -85,26 +71,14 @@ async function copy() {
         <button type="submit" class="btn primary" :aria-disabled="busy">{{ t.makeLink }}</button>
       </div>
     </form>
-    <div v-else class="stack">
-      <h2 :id="`${id}-heading`">{{ t.linkMade(name.trim()) }}</h2>
-      <p>{{ t.linkText(formatMoment(made.expiresAt)) }}</p>
-      <div class="field">
-        <label :for="`${id}-address`">{{ t.link }}</label>
-        <div class="address">
-          <input :id="`${id}-address`" ref="address" type="text" readonly :value="made.url" />
-          <button type="button" class="btn" @click="copy">{{ t.copy }}</button>
-        </div>
-        <p class="small" role="status">
-          <span v-if="copied" :class="{ 'field-error': copied === 'no' }">{{
-            copied === 'yes' ? t.copied : t.copyFailed
-          }}</span>
-        </p>
-      </div>
-      <p class="notice">{{ t.linkOnce }}</p>
-      <div class="actions">
-        <button type="button" class="btn primary" @click="close">{{ t.close }}</button>
-      </div>
-    </div>
+    <InvitationLink
+      v-else
+      :made="made"
+      :name="name.trim()"
+      :heading="`${id}-heading`"
+      :once="first === null ? t.linkOnce : t.organizations.once"
+      @close="close"
+    />
   </dialog>
 </template>
 
@@ -117,23 +91,5 @@ dialog {
   gap: 20px;
   padding: 24px;
   overflow: auto;
-}
-
-h2 {
-  overflow-wrap: anywhere;
-}
-
-.address {
-  display: flex;
-  gap: 8px;
-}
-
-.address .btn {
-  flex: none;
-}
-
-/* As high empty as with what it tells, so that nothing below it moves. */
-[role='status'] {
-  min-height: 1.55em;
 }
 </style>

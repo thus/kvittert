@@ -386,9 +386,12 @@ watchEffect(() => {
     <form ref="form" class="sheet stack" novalidate @submit.prevent="save">
       <p v-if="error" class="notice bad" role="alert">
         {{ uncertain ? t.entry.uncertain : errorText(error) }}
-        <a v-if="code === 'already_recorded'" :href="`/entries/${made}`" @click.exact="discard">{{
-          t.entry.seeRecorded
-        }}</a>
+        <a
+          v-if="code === 'already_recorded'"
+          :href="router.resolve(`/entries/${made}`).href"
+          @click.exact="discard"
+          >{{ t.entry.seeRecorded }}</a
+        >
       </p>
       <div class="kinds">
         <div class="tabs" role="group" :aria-label="t.entry.kind" :aria-describedby="`${id}-kind`">

@@ -9,7 +9,8 @@ const status = (page: Page) => page.evaluate(async () => (await fetch('/api/me')
 test('signs in to where one was going, and out', async ({ page }) => {
   await page.goto('/people')
   await fillSignIn(page, 'ada')
-  await expect(page).toHaveURL('/people')
+  // Of the only organization there is.
+  await expect(page).toHaveURL(/\/[\da-f-]{36}\/people$/)
   const cookies = await page.context().cookies()
   const session = cookies.find((cookie) => cookie.name === 'ledger_session')
   expect(session).toMatchObject({ httpOnly: true, sameSite: 'Lax' })

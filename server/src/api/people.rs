@@ -166,9 +166,9 @@ async fn note_withdrawn(
 }
 
 #[derive(Clone, Copy, Deserialize)]
-struct Roles {
-    treasurer: bool,
-    administrator: bool,
+pub(super) struct Roles {
+    pub(super) treasurer: bool,
+    pub(super) administrator: bool,
 }
 
 #[derive(Deserialize)]
@@ -258,7 +258,7 @@ struct NewInvitation {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Made {
+pub(super) struct Made {
     id: Uuid,
     /// The address to send, which is told only now.
     url: String,
@@ -282,6 +282,20 @@ async fn invite(
     if unused >= MOST_INVITATIONS {
         return Err(Error::Conflict("too_many_invitations"));
     }
+    let made = make_invitation(&mut tx, &state, by.organization, by.id, &name, new.roles).await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(made)))
+}
+
+/// Makes an invitation to `organization` by `by`, for `name` to have `roles`.
+pub(super) async fn make_invitation(
+    tx: &mut PgConnection,
+    state: &AppState,
+    organization: Uuid,
+    by: Uuid,
+    name: &str,
+    roles: Roles,
+) -> Result<Made> {
     let token = random_token();
     let (id, expires_at): (Uuid, OffsetDateTime) = sqlx::query_as(
         "insert into invitations (organization_id, token_hash, name, treasurer, administrator,
@@ -289,30 +303,27 @@ async fn invite(
          values ($1, $2, $3, $4, $5, $6, now() + make_interval(days => $7))
          returning id, expires_at",
     )
-    .bind(by.organization)
+    .bind(organization)
     .bind(hash(&token))
-    .bind(&name)
-    .bind(new.roles.treasurer)
-    .bind(new.roles.administrator)
-    .bind(by.id)
+    .bind(name)
+    .bind(roles.treasurer)
+    .bind(roles.administrator)
+    .bind(by)
     .bind(INVITATION_DAYS)
     .fetch_one(&mut *tx)
     .await?;
     let detail = json!({
         "invitation": id,
         "name": name,
-        "treasurer": new.roles.treasurer,
-        "administrator": new.roles.administrator,
+        "treasurer": roles.treasurer,
+        "administrator": roles.administrator,
     });
-    changes::add(&mut tx, by.organization, by.id, Kind::Invited, detail).await?;
-    tx.commit().await?;
-    let url = format!("{}invite/{token}", state.config.public_url);
-    let made = Made {
+    changes::add(tx, organization, by, Kind::Invited, detail).await?;
+    Ok(Made {
         id,
-        url,
+        url: format!("{}invite/{token}", state.config.public_url),
         expires_at,
-    };
-    Ok((StatusCode::CREATED, Json(made)))
+    })
 }
 
 #[derive(Deserialize)]

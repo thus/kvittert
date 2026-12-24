@@ -10,6 +10,7 @@ use crate::error::Result;
 #[sqlx(type_name = "text", rename_all = "snake_case")]
 pub(crate) enum Kind {
     OrganizationMade,
+    OrganizationWithdrawn,
     Invited,
     InvitationWithdrawn,
     Joined,

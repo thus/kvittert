@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
 
 import ConfirmDiscard from './components/ConfirmDiscard.vue'
-import { changeLanguage, signOut, useMe, useOrganization } from './session'
+import { ALL, changeLanguage, signOut, useMe, useOrganization } from './session'
 import { errorText, language, languageNames, t } from './text'
 import { anyUnsaved, asking, mayDiscard } from './unsaved'
 
 const me = useMe()
 const organization = useOrganization()
+/** Whether there may be others to go to. */
+const others = me.operator || me.organizations.length > 1
 const failure = ref<() => string>()
 const otherLanguage = computed(() => (language.value === 'en' ? 'nb' : 'en'))
 
@@ -69,9 +71,18 @@ async function switchLanguage() {
   <a class="skip" href="#main">{{ t.skip }}</a>
   <header class="bar screen">
     <div class="inner named">
-      <RouterLink to="/" class="brand">
+      <component
+        :is="organization ? RouterLink : 'a'"
+        v-bind="organization ? { to: '/' } : { href: '/' }"
+        class="brand"
+      >
         <img src="/favicon.svg" alt="" width="28" height="28" />{{ t.app }}
-      </RouterLink>
+      </component>
+      <p v-if="organization" class="whose">
+        <span class="title">{{ organization.name }}</span>
+        <!-- Not of the router, as the page is loaded anew. -->
+        <a v-if="others" :href="ALL">{{ t.organizations.all }}</a>
+      </p>
       <span class="name">{{ me.name }}</span>
       <button type="button" class="link" :lang="otherLanguage" @click="switchLanguage">
         {{ languageNames[otherLanguage] }}
@@ -133,6 +144,24 @@ async function switchLanguage() {
   color: var(--ink);
   font-weight: 700;
   text-decoration: none;
+}
+
+.whose {
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+  padding-left: 12px;
+  border-left: 1px solid var(--line-strong);
+}
+
+.whose .title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.whose a {
+  flex: none;
 }
 
 a.brand:hover {
@@ -209,6 +238,18 @@ nav a[aria-current] {
 
   .brand {
     margin-right: auto;
+  }
+
+  .whose {
+    order: 1;
+    flex-basis: 100%;
+    padding-left: 0;
+    border-left: 0;
+  }
+
+  .whose .title {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .name {

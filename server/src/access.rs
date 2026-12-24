@@ -16,6 +16,19 @@ use crate::{
     language::Language,
 };
 
+/// Whether the invitation `i` can be used, in SQL. One to be the first of an
+/// organization is good only while who made it may make organizations: they are
+/// no member of it, for it to be withdrawn as they are removed.
+macro_rules! usable {
+    () => {
+        "(i.used_at is null and i.expires_at > now()
+          and (exists (select from members m where m.organization_id = i.organization_id)
+               or exists (select from users u
+                          where u.id = i.created_by and u.operator_email is not null)))"
+    };
+}
+pub(crate) use usable;
+
 /// What came of a sign-in.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Admitted {
@@ -116,10 +129,11 @@ async fn take(tx: &mut PgConnection, token: &str) -> Result<Option<Invitation>> 
     .bind(hash(token))
     .execute(&mut *tx)
     .await?;
-    let invitation = sqlx::query_as(
-        "select id, organization_id, treasurer, administrator from invitations
-         where token_hash = $1 and used_at is null and expires_at > now()",
-    )
+    let invitation = sqlx::query_as(concat!(
+        "select i.id, i.organization_id, i.treasurer, i.administrator
+             from invitations i where i.token_hash = $1 and ",
+        usable!()
+    ))
     .bind(hash(token))
     .fetch_optional(tx)
     .await?;

@@ -209,7 +209,7 @@ add)
     hash=$(hash_of "$email")
     id=$(</proc/sys/kernel/random/uuid)
     { cat "$users" && printf '%s\t%s\t%s\t%s\n' "$email" "$id" "$hash" "$name"; } | save
-    echo "$email can sign in. To have access, they open a link from the page Personer; who is in OPERATOR_EMAILS makes the organization."
+    echo "$email can sign in. To have access, they open a link from the page Personer; who is in OPERATOR_EMAILS makes organizations."
     ;;
 password)
     (($# == 1)) || usage

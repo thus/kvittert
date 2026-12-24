@@ -110,7 +110,7 @@ done
 ((providers)) ||
     missing+=("a sign-in provider in $PWD/.env: OIDC_ISSUER, GOOGLE_CLIENT_ID, MICROSOFT_CLIENT_ID, GITHUB_CLIENT_ID or DEX")
 [[ -n $(value OPERATOR_EMAILS) ]] ||
-    missing+=("OPERATOR_EMAILS in $PWD/.env: who may make the organization, and is its first administrator")
+    missing+=("OPERATOR_EMAILS in $PWD/.env: who may make organizations")
 if ((${#missing[@]} > 0)); then
     echo "Nothing is started yet. Fill in, and run $PWD/up:" >&2
     printf '  - %s\n' "${missing[@]}" >&2

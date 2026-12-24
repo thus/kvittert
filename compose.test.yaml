@@ -32,7 +32,7 @@ services:
     environment:
       LEDGER_PUBLIC_URL: http://ledger-test.localhost:8391
       LEDGER_OIDC_ISSUER: http://dex-ledger-test.localhost:5606
-      LEDGER_OPERATOR_EMAILS: oidc:ada@example.test
+      LEDGER_OPERATOR_EMAILS: oidc:ada@example.test,oidc:tone@example.test
     ports: !override ["127.0.0.1:8391:8080"]
     depends_on:
       postgres: { condition: service_healthy }
