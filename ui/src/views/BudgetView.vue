@@ -59,7 +59,7 @@ const print = () => {
     :error="failed"
     @retry="(void reloadBooks(), void reload())"
   />
-  <main v-else-if="books && begun" id="main" class="page medium stack" tabindex="-1">
+  <main v-else-if="books && begun" id="main" class="page stack" tabindex="-1">
     <div class="head">
       <div>
         <p class="quiet">

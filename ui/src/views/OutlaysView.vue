@@ -72,7 +72,7 @@ async function done() {
 
 <template>
   <LoadFailed v-if="!ready && failed" :error="failed" @retry="reloadAll" />
-  <main v-else-if="books && ready" id="main" class="page medium stack" tabindex="-1">
+  <main v-else-if="books && ready" id="main" class="page stack" tabindex="-1">
     <div class="head">
       <h1>{{ t.outlays }}</h1>
       <RouterLink v-if="treasurer" to="/entries/new?kind=outlay" class="btn primary">{{

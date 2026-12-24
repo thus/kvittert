@@ -26,48 +26,54 @@ const ledgers = computed(() => ledgersOf(books, report, entries))
     <h2 :id="`${id}-${ledger.of.id}`">{{ numbered(ledger.of) }}</h2>
     <div class="scrolled" tabindex="0" role="group" :aria-label="numbered(ledger.of)">
       <table class="table small many">
-        <colgroup>
-          <col style="width: 9%" />
-          <col style="width: 13%" />
-          <col style="width: 26%" />
-          <col style="width: 16%" />
-          <col style="width: 12%" />
-          <col style="width: 12%" />
-          <col style="width: 12%" />
-        </colgroup>
         <thead>
           <tr>
-            <th scope="col">{{ t.list.id }}</th>
-            <th scope="col">{{ t.list.day }}</th>
-            <th scope="col">{{ t.list.text }}</th>
-            <th scope="col">{{ t.list.activity }}</th>
-            <th scope="col" class="amount">{{ t.entry.debit }}</th>
-            <th scope="col" class="amount">{{ t.entry.credit }}</th>
+            <th scope="col" class="id off-phone">{{ t.list.id }}</th>
+            <th scope="col" class="day off-phone">{{ t.list.day }}</th>
+            <th scope="col" class="text">{{ t.list.text }}</th>
+            <th scope="col" class="activity off-phone">{{ t.list.activity }}</th>
+            <th scope="col" class="amount off-phone">{{ t.entry.debit }}</th>
+            <th scope="col" class="amount off-phone">{{ t.entry.credit }}</th>
+            <th scope="col" class="amount on-phone">{{ t.list.amount }}</th>
             <th scope="col" class="amount">{{ t.report.balanceAfter }}</th>
           </tr>
         </thead>
         <tbody>
           <tr v-if="ledger.opening !== 0">
-            <td></td>
-            <td class="whole">{{ formatDay(report.from) }}</td>
-            <td colspan="4">{{ t.report.opening }}</td>
+            <td class="off-phone"></td>
+            <td class="whole off-phone">{{ formatDay(report.from) }}</td>
+            <td>{{ t.report.opening }}</td>
+            <td v-for="empty in 3" :key="empty" class="off-phone"></td>
+            <td class="on-phone"></td>
             <td class="amount">{{ formatAmount(ledger.opening) }}</td>
           </tr>
           <tr v-for="({ entry, activity, amount, balance }, at) in ledger.rows" :key="at">
-            <td class="whole">
+            <td class="whole off-phone">
               <RouterLink :to="`/entries/${entry.id}`">{{ idOf(books, entry) }}</RouterLink>
             </td>
-            <td class="whole">{{ formatDay(entry.day) }}</td>
-            <td>{{ entry.description }}</td>
-            <td>{{ activity }}</td>
-            <td class="amount">{{ amount > 0 ? formatAmount(amount) : '' }}</td>
-            <td class="amount">{{ amount < 0 ? formatAmount(-amount) : '' }}</td>
+            <td class="whole off-phone">{{ formatDay(entry.day) }}</td>
+            <td>
+              {{ entry.description }}
+              <span class="quiet more">
+                <RouterLink :to="`/entries/${entry.id}`">{{ idOf(books, entry) }}</RouterLink>
+                · <span class="whole">{{ formatDay(entry.day) }}</span>{{
+                  activity ? ` · ${activity}` : ''
+                }}
+              </span>
+            </td>
+            <td class="off-phone">{{ activity }}</td>
+            <td class="amount off-phone">{{ amount > 0 ? formatAmount(amount) : '' }}</td>
+            <td class="amount off-phone">{{ amount < 0 ? formatAmount(-amount) : '' }}</td>
+            <td class="amount on-phone">{{ formatAmount(amount) }}</td>
             <td class="amount">{{ formatAmount(balance) }}</td>
           </tr>
         </tbody>
         <tfoot>
           <tr class="total">
-            <th scope="row" colspan="6">{{ t.report.closing }}</th>
+            <td v-for="empty in 2" :key="empty" class="off-phone"></td>
+            <th scope="row">{{ t.report.closing }}</th>
+            <td v-for="empty in 3" :key="empty" class="off-phone"></td>
+            <td class="on-phone"></td>
             <td class="amount">{{ formatAmount(ledger.closing) }}</td>
           </tr>
         </tfoot>
@@ -83,6 +89,61 @@ const ledgers = computed(() => ledgersOf(books, report, entries))
 
 table {
   table-layout: fixed;
+}
+
+.id {
+  width: 9%;
+}
+
+.day {
+  width: 13%;
+}
+
+.text {
+  width: 26%;
+}
+
+.activity {
+  width: 16%;
+}
+
+th.amount {
+  width: 12%;
+}
+
+.more {
+  display: none;
+}
+
+@media screen and (max-width: 640px) {
+  .sheet {
+    padding: 16px 14px;
+  }
+
+  /* As wide as the amounts need, and the text the rest. */
+  table {
+    table-layout: auto;
+  }
+
+  .text {
+    width: 100%;
+  }
+
+  th.amount {
+    width: auto;
+  }
+
+  .table :is(th, td) {
+    padding-inline: 4px;
+  }
+
+  .table tr > :nth-child(3) {
+    padding-left: 0;
+  }
+
+  .more {
+    display: block;
+  }
 }
 
 td {

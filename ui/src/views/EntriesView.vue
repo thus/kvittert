@@ -134,7 +134,7 @@ function clear() {
     :error="failed"
     @retry="(void reloadBooks(), void reload())"
   />
-  <main v-else-if="books && loaded" id="main" class="page medium stack" tabindex="-1">
+  <main v-else-if="books && loaded" id="main" class="page stack" tabindex="-1">
     <div class="head">
       <h1>{{ t.entries }}</h1>
       <RouterLink v-if="treasurer" to="/entries/new" class="btn primary">{{

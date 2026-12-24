@@ -139,7 +139,7 @@ async function saveAll() {
     :error="failed"
     @retry="(void reloadBooks(), void reload())"
   />
-  <main v-else-if="books && begun" id="main" class="page medium stack" tabindex="-1">
+  <main v-else-if="books && begun" id="main" class="page stack" tabindex="-1">
     <div class="controls screen">
       <div class="tabs" role="group" :aria-label="t.report.kind">
         <button
@@ -195,7 +195,10 @@ async function saveAll() {
         <p v-if="closing" class="quiet">
           {{ t.closing.closed(formatMoment(closing.at), closing.by) }}
         </p>
-        <p v-if="organization?.treasurer || books.budgets.length > 0" class="screen">
+        <p
+          v-if="kind === 'accounts' && (organization?.treasurer || books.budgets.length > 0)"
+          class="screen"
+        >
           <RouterLink :to="`/reports/budget?year=${year}`">{{
             t.budget.title(yearName(books, year))
           }}</RouterLink>

@@ -72,7 +72,7 @@ const part = (entry: Entry) => ofIt(entry).reduce((sum, { amount }) => sum + amo
     @retry="(void reloadBooks(), void reload())"
   />
   <NotFoundView v-else-if="books && !activity" />
-  <main v-else-if="books && begun && activity" id="main" class="page medium stack" tabindex="-1">
+  <main v-else-if="books && begun && activity" id="main" class="page stack" tabindex="-1">
     <div class="head">
       <div>
         <p class="quiet">
