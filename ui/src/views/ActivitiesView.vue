@@ -2,7 +2,7 @@
 import { computed, ref, useId, watch, watchEffect } from 'vue'
 
 import { api } from '../api'
-import { loadBooks, usePath, yearOf, type Activity } from '../books'
+import { loadBooks, usePath, yearOf, type Activity, years } from '../books'
 import ResultFigures from '../components/ResultFigures.vue'
 import ItemDialog, { type Item } from '../components/ItemDialog.vue'
 import LoadFailed from '../components/LoadFailed.vue'
@@ -38,7 +38,10 @@ watchEffect(() => {
 })
 
 const sums = computed(() =>
-  books.value && report.value ? activitiesOf(books.value, report.value) : [],
+  // Those only planned for have nothing to tell here.
+  (books.value && report.value ? activitiesOf(books.value, report.value) : []).filter(({ rows }) =>
+    rows.some(({ amount }) => amount !== 0),
+  ),
 )
 const sumOf = (id: string) => sums.value.find((each) => each.id === id)
 /** Those with something that year, those of a day in it, and those that go on. */
@@ -74,7 +77,7 @@ const without = computed(() => sumOf(''))
     <p v-if="deleted" class="notice" role="status">{{ t.setting.deleted(deleted) }}</p>
     <p v-if="books.activities.length === 0" class="empty">{{ t.activity.none }}</p>
     <template v-else>
-      <YearField v-model="year" :books="books" />
+      <YearField v-model="year" :books="books" :years="years(books)" />
       <template v-if="report">
         <p v-if="shown.length === 0" class="empty">{{ t.activity.noneThisYear }}</p>
         <ul v-else class="list" :aria-label="t.activities">

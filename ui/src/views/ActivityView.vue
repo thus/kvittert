@@ -3,7 +3,8 @@ import { computed, ref, useId, watchEffect } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { api } from '../api'
-import { loadBooks, numbered, usePath, type Entry } from '../books'
+import { loadBooks, numbered, usePath, type Entry, years } from '../books'
+import BudgetCells from '../components/BudgetCells.vue'
 import EntryRows from '../components/EntryRows.vue'
 import ItemDialog from '../components/ItemDialog.vue'
 import LoadFailed from '../components/LoadFailed.vue'
@@ -50,6 +51,8 @@ const sums = computed(() =>
     ? activitiesOf(books.value, loaded.value.report).find((each) => each.id === activityId)
     : undefined,
 )
+/** Whether anything was planned for it. */
+const planned = computed(() => (sums.value?.budget ?? null) !== null)
 /** To the others, as this one is deleted. */
 async function leave(name: string) {
   noteDeleted(name)
@@ -101,27 +104,42 @@ const part = (entry: Entry) => ofIt(entry).reduce((sum, { amount }) => sum + amo
       </div>
     </div>
     <p v-if="failed" class="notice bad" role="alert">{{ errorText(failed) }}</p>
-    <YearField v-model="year" :books="books" />
-    <p v-if="loaded && entries.length === 0" class="empty">{{ t.activity.noEntries }}</p>
-    <template v-else-if="loaded">
+    <YearField v-model="year" :books="books" :years="years(books)" />
+    <template v-if="loaded">
       <section v-if="sums" class="sheet sums" :aria-labelledby="`${id}-sums`">
         <h2 :id="`${id}-sums`" class="sr-only">{{ t.activity.byCategory }}</h2>
-        <table class="table">
+        <table class="table" :class="{ planned }">
+          <thead v-if="planned">
+            <tr>
+              <td></td>
+              <th scope="col" class="amount">{{ t.budget.actual }}</th>
+              <th scope="col" class="amount">{{ t.budget.name }}</th>
+              <th scope="col" class="amount">{{ t.budget.apart }}</th>
+            </tr>
+          </thead>
           <tbody>
-            <tr v-for="{ category, amount } in sums.rows" :key="category.id">
+            <tr v-for="{ category, amount, budget } in sums.rows" :key="category.id">
               <th scope="row">{{ numbered(category) }}</th>
               <td class="amount">{{ formatAmount(amount) }}</td>
+              <BudgetCells v-if="planned" :amount="amount" :budget="budget" />
             </tr>
           </tbody>
           <tfoot>
             <tr class="total">
               <th scope="row">{{ t.list.result }}</th>
               <td class="amount">{{ formatAmount(sums.income + sums.expenses) }}</td>
+              <BudgetCells
+                v-if="planned"
+                :amount="sums.income + sums.expenses"
+                :budget="sums.budget"
+              />
             </tr>
           </tfoot>
         </table>
       </section>
-      <section class="stack tight" :aria-labelledby="`${id}-entries`">
+      <p v-if="planned" class="small quiet">{{ t.budget.minus }}</p>
+      <p v-if="entries.length === 0" class="empty">{{ t.activity.noEntries }}</p>
+      <section v-else class="stack tight" :aria-labelledby="`${id}-entries`">
         <h2 :id="`${id}-entries`">{{ t.entries }}</h2>
         <EntryRows :books="books" :entries="entries" :part="part" />
       </section>
@@ -149,7 +167,14 @@ const part = (entry: Entry) => ofIt(entry).reduce((sum, { amount }) => sum + amo
   padding: 4px 8px;
 }
 
-tbody tr:first-child :is(th, td) {
+tbody:first-child tr:first-child :is(th, td) {
   border-top: 0;
+}
+
+@media (max-width: 640px) {
+  .planned :is(th, td) {
+    padding-inline: 5px;
+    font-size: 13px;
+  }
 }
 </style>

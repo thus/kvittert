@@ -60,23 +60,43 @@ function cells(of: Kind, { books: now, year, report, entries }: OfYear): Cell[][
   const { assets, debt, equity } = balanceOf(now, report)
   const texts = t.report
   const before = (last: Cell) => (hasBefore(now, report) ? [last] : [])
+  const isPlanned = report.budget.length > 0
+  const planned = (amount: number, budget: number | null): Cell[] => {
+    if (!isPlanned) return []
+    return budget === null ? ['', ''] : [budget, amount - budget]
+  }
+  const plan = (budget: number | null): Cell[] => (isPlanned ? [budget ?? ''] : [])
   return [
-    [texts.result, '', yearName(now, year), ...before(yearName(now, year - 1))],
+    [
+      texts.result,
+      '',
+      yearName(now, year),
+      ...(isPlanned ? [t.budget.name, t.budget.apart] : []),
+      ...before(yearName(now, year - 1)),
+    ],
     ...(['income', 'expense'] as const).flatMap((of): Cell[][] => [
-      ...result[of].rows.map(({ category, amount, before: last }): Cell[] => [
+      ...result[of].rows.map(({ category, amount, budget, before: last }): Cell[] => [
         String(category.number),
         category.name,
         amount,
+        ...planned(amount, budget),
         ...before(last),
       ]),
       [
         '',
         of === 'income' ? texts.sumIncome : texts.sumExpense,
         result[of].amount,
+        ...planned(result[of].amount, result[of].budget),
         ...before(result[of].before),
       ],
     ]),
-    ['', texts.profit, result.amount, ...before(result.before)],
+    [
+      '',
+      texts.profit,
+      result.amount,
+      ...planned(result.amount, result.budget),
+      ...before(result.before),
+    ],
     [],
     [texts.balance, '', texts.start, isOver(now, report) ? texts.end : texts.now],
     ...[...assets.rows, ...debt.rows].map(({ account, opening, closing }): Cell[] => [
@@ -89,16 +109,26 @@ function cells(of: Kind, { books: now, year, report, entries }: OfYear): Cell[][
     ['', texts.sumDebt, debt.opening, debt.closing],
     ['', texts.equity, equity.opening, equity.closing],
     [],
-    [texts.activities, '', texts.income, texts.expense, list.result],
-    ...activitiesOf(now, report).flatMap(({ name, rows, income, expenses }): Cell[][] => [
-      ['', name || t.activity.without, income, expenses, income + expenses],
-      ...rows.map(({ category, amount }): Cell[] => [
-        String(category.number),
-        category.name,
-        ...(category.kind === 'income' ? [amount, ''] : ['', amount]),
-        '',
-      ]),
-    ]),
+    [
+      texts.activities,
+      '',
+      texts.income,
+      texts.expense,
+      list.result,
+      ...(isPlanned ? [t.budget.name] : []),
+    ],
+    ...activitiesOf(now, report).flatMap(
+      ({ name, rows, income, expenses, budget: net }): Cell[][] => [
+        ['', name || t.activity.without, income, expenses, income + expenses, ...plan(net)],
+        ...rows.map(({ category, amount, budget }): Cell[] => [
+          String(category.number),
+          category.name,
+          ...(category.kind === 'income' ? [amount, ''] : ['', amount]),
+          '',
+          ...plan(budget),
+        ]),
+      ],
+    ),
   ]
 }
 /** The name of a file of `year`, as it is written, which is there however long `name` is. */

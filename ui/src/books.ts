@@ -74,6 +74,8 @@ export interface Books {
   unrecorded: number
   /** The years that are closed, the latest first. */
   closings: Closing[]
+  /** The years that there is a budget for, by the year they begin in. */
+  budgets: number[]
   accounts: Account[]
   categories: Category[]
   activities: Activity[]

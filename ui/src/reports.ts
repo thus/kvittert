@@ -17,6 +17,8 @@ export interface Report {
   categories: { category: string; amount: number; before: number }[]
   accounts: { account: string; opening: number; closing: number }[]
   activities: { activity: string | null; category: string; amount: number }[]
+  /** What was planned, in the same way, if anything was. */
+  budget: { activity: string | null; category: string; amount: number }[]
 }
 
 /** Whether the year is over, so that all of it is there. */
@@ -28,26 +30,43 @@ export interface Sums {
   amount: number
   before: number
 }
-export interface Part extends Sums {
-  rows: (Sums & { category: Category })[]
+/** With what was planned: what is not is no part of it. */
+interface Planned {
+  budget: number | null
 }
-const none = (): Part => ({ rows: [], amount: 0, before: 0 })
+export interface Part extends Sums, Planned {
+  rows: (Sums & { category: Category; budget: number | null })[]
+}
+const none = (): Part => ({ rows: [], amount: 0, before: 0, budget: null })
+/** What `lines` come to, or nothing at all without any. */
+const sumOf = (lines: { amount: number }[]): number | null =>
+  lines.length === 0 ? null : lines.reduce((sum, { amount }) => sum + amount, 0)
+
+/** What two plans come to, of which either may be none. */
+const plus = (a: number | null, b: number | null) => (a === null ? b : a + (b ?? 0))
 
 /** What came in and went out, by category, this year and the last. */
-export function resultOf(books: Books, report: Report): { income: Part; expense: Part } & Sums {
+export function resultOf(
+  books: Books,
+  report: Report,
+): { income: Part; expense: Part } & Sums & Planned {
   const parts = { income: none(), expense: none() }
-  for (const { category: id, amount, before } of report.categories) {
-    const category = books.categories.find((each) => each.id === id)
-    if (!category || (amount === 0 && before === 0)) continue
+  for (const category of [...books.categories].sort((a, b) => a.number - b.number)) {
+    const of = report.categories.find((each) => each.category === category.id)
+    const { amount, before } = of ?? { amount: 0, before: 0 }
+    const budget = sumOf(report.budget.filter((each) => each.category === category.id))
+    if (amount === 0 && before === 0 && budget === null) continue
     const part = parts[category.kind]
-    part.rows.push({ category, amount, before })
+    part.rows.push({ category, amount, before, budget })
     part.amount += amount
     part.before += before
+    part.budget = plus(part.budget, budget)
   }
   return {
     ...parts,
     amount: parts.income.amount + parts.expense.amount,
     before: parts.income.before + parts.expense.before,
+    budget: plus(parts.income.budget, parts.expense.budget),
   }
 }
 
@@ -81,28 +100,38 @@ export interface OfActivity {
   /** Of none if it is empty. */
   id: string
   name: string
-  rows: { category: Category; amount: number }[]
+  rows: { category: Category; amount: number; budget: number | null }[]
   income: number
   expenses: number
+  /** What was planned to be left of it, if anything was planned for it. */
+  budget: number | null
 }
 
-/** What each activity came to, by name, and last what is of none. */
+/** What each activity came to and was planned to, by name, and last what is of none. */
 export function activitiesOf(books: Books, report: Report): OfActivity[] {
   const found = new Map<string, OfActivity>()
-  for (const { activity, category: id, amount } of report.activities) {
-    const category = books.categories.find((each) => each.id === id)
-    if (!category || amount === 0) continue
-    const key = activity ?? ''
-    const of = found.get(key) ?? {
-      id: key,
+  const categories = [...books.categories].sort((a, b) => a.number - b.number)
+  for (const activity of new Set(
+    [...report.activities, ...report.budget].map((each) => each.activity),
+  )) {
+    const rows = categories.flatMap((category) => {
+      const isIt = (each: Report['activities'][number]) =>
+        each.activity === activity && each.category === category.id
+      const amount = sumOf(report.activities.filter(isIt)) ?? 0
+      const budget = sumOf(report.budget.filter(isIt))
+      return amount === 0 && budget === null ? [] : [{ category, amount, budget }]
+    })
+    if (rows.length === 0) continue
+    const came = (kind: Category['kind']) =>
+      sumOf(rows.filter(({ category }) => category.kind === kind)) ?? 0
+    found.set(activity ?? '', {
+      id: activity ?? '',
       name: nameIn(books.activities, activity),
-      rows: [],
-      income: 0,
-      expenses: 0,
-    }
-    found.set(key, of)
-    of.rows.push({ category, amount })
-    of[category.kind === 'income' ? 'income' : 'expenses'] += amount
+      rows,
+      income: came('income'),
+      expenses: came('expense'),
+      budget: sumOf(rows.flatMap(({ budget }) => (budget === null ? [] : [{ amount: budget }]))),
+    })
   }
   return [...found.values()].sort(
     (a, b) => Number(a.id === '') - Number(b.id === '') || a.name.localeCompare(b.name, 'nb'),

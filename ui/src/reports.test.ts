@@ -29,6 +29,7 @@ const report: Report = {
     { activity: null, category: 'sales', amount: 900 },
     { activity: 'club', category: 'food', amount: -300 },
   ],
+  budget: [],
 }
 
 it('has a result that is what equity grew by', () => {
@@ -100,4 +101,25 @@ it('tells whether the sums are of the entries', () => {
   expect(agree(summed, entries)).toBe(true)
   expect(agree(summed, [...entries, entry(3, 'outlay', -50)])).toBe(false)
   expect(agree(summed, entries.slice(1))).toBe(false)
+})
+
+it('has what was planned beside what came, also where only one of them is', () => {
+  const budget = [
+    { activity: null, category: 'food', amount: -100 },
+    { activity: 'club', category: 'food', amount: -500 },
+  ]
+  const result = resultOf(books, { ...report, budget })
+  expect(result.income.rows.map((row) => row.budget)).toEqual([null])
+  expect(result.expense.rows.map((row) => row.budget)).toEqual([-600])
+  // None is not a budget of nothing.
+  expect([result.income.budget, result.expense.budget, result.budget]).toEqual([null, -600, -600])
+  const told = activitiesOf(books, { ...report, budget }).map(({ name, rows, budget }) => [
+    name,
+    budget,
+    ...rows.map((row) => [row.amount, row.budget]),
+  ])
+  expect(told).toEqual([
+    ['Fredagsklubb', -500, [-300, -500]],
+    ['', -100, [900, null], [0, -100]],
+  ])
 })

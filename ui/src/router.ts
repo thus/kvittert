@@ -14,6 +14,8 @@ import { asking, mayDiscard } from './unsaved'
 import ActivitiesView from './views/ActivitiesView.vue'
 import ActivityView from './views/ActivityView.vue'
 import BankView from './views/BankView.vue'
+import BudgetFormView from './views/BudgetFormView.vue'
+import BudgetView from './views/BudgetView.vue'
 import EntriesView from './views/EntriesView.vue'
 import EntryFormView from './views/EntryFormView.vue'
 import EntryView from './views/EntryView.vue'
@@ -36,6 +38,8 @@ const pages: RouteRecordRaw[] = [
   { path: '/activities/:id', component: ActivityView, props: true },
   { path: '/bank', component: BankView },
   { path: '/reports', component: ReportsView },
+  { path: '/reports/budget', component: BudgetView },
+  { path: '/reports/budget/edit', component: BudgetFormView },
   { path: '/settings', component: SettingsView },
   { path: '/people', component: PeopleView },
 ]

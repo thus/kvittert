@@ -68,6 +68,9 @@ export const nb = {
     year_before_open: 'Året før må avsluttes først.',
     year_after_closed: 'Året etter er avsluttet, og må åpnes først.',
     year_unrecorded: 'Noen transaksjoner fra banken i året er ikke ført.',
+    budget_changed:
+      'Noen andre har endret budsjettet i mellomtiden. Last siden på nytt for å endre det som er der nå.',
+    budgeted_twice: 'En kategori er med to ganger i samme aktivitet.',
     year_apart: 'En konto stemmer ikke med banken ved årets slutt.',
     paid_before: 'Et utlegg kan ikke være betalt før det ble kjøpt.',
     not_a_line: 'Teksten har tegn som ikke kan brukes.',
@@ -97,7 +100,7 @@ export const nb = {
     item_used:
       'Dette er tatt i bruk, så det kan ikke slettes. Du kan merke det som ikke lenger i bruk.',
     in_use:
-      'Dette kan ikke endres etter at det første bilaget eller den første bankfilen er lagt inn.',
+      'Dette kan ikke endres etter at det første bilaget, den første bankfilen eller et budsjett er lagt inn.',
     not_a_prefix: 'Bruk 1 til 8 bokstaver fra A til Z, eller tall.',
     not_first_day: 'Velg den første dagen i en måned.',
     required: 'Fyll ut navnet.',
@@ -428,6 +431,39 @@ export const nb = {
         ? '1 transaksjon fra banken skal føres'
         : `${String(count)} transaksjoner fra banken skal føres`,
   },
+  budget: {
+    name: 'Budsjett',
+    title: (year: string) => `Budsjett ${year}`,
+    make: 'Lag budsjett',
+    edit: 'Endre',
+    nothing: (year: string) =>
+      `Det er ikke laget budsjett for ${year}. Dere trenger det ikke for å føre regnskap.`,
+    actual: 'Regnskap',
+    apart: 'Avvik',
+    unplanned: 'Ikke budsjettert',
+    minus: 'Avvik med minus er dårligere enn budsjettert.',
+    closed: 'Året er avsluttet, så budsjettet kan ikke endres.',
+    howTo:
+      'Skriv det dere regner med å få inn og bruke. Ta med så mye eller lite dere vil. Et beløp kan gjelde en aktivitet, eller hele året uten aktivitet.',
+    noCategories: 'Legg først inn kategorier.',
+    fromBudget: (year: string) => `Hent fra budsjettet for ${year}`,
+    fromAccounts: (year: string) => `Hent fra regnskapet for ${year}`,
+    before: (year: string, amount: string) => `I ${year} ble det ${amount}`,
+    leftOut: (what: string) =>
+      `Ikke tatt med, fordi det ikke er i bruk dette året: ${what}. Lag aktivitetene på nytt under Aktiviteter om dere skal ha dem igjen.`,
+    addCategory: 'Legg til kategori',
+    addActivity: 'Budsjetter en aktivitet',
+    add: 'Legg til',
+    remove: (what: string) => (what ? `Fjern ${what}` : 'Fjern linjen'),
+    left: 'Budsjettert resultat',
+    goes: 'Lagrer du uten noen beløp, blir budsjettet slettet.',
+    seeNow: 'Se budsjettet slik det er nå',
+    wrong: {
+      amount: 'Skriv et beløp over null, som 2500.',
+      category: 'Velg kategori.',
+      twice: 'Kategorien er med to ganger. Slå dem sammen.',
+    },
+  },
   closing: {
     title: (year: string) => `Avslutt ${year}`,
     text: 'Når året er avsluttet, kan ingenting føres, rettes eller føres tilbake i det. Saldoene går videre til neste år av seg selv.',
@@ -581,7 +617,8 @@ export const nb = {
     closedHint: 'Den kan ikke velges på nye bilag, men blir stående på de gamle.',
     isClosed: 'Avsluttet',
     ids: 'ID og år',
-    idsHint: 'Kan ikke endres etter at det første bilaget eller den første bankfilen er lagt inn.',
+    idsHint:
+      'Kan ikke endres etter at det første bilaget, den første bankfilen eller et budsjett er lagt inn.',
     prefix: 'Bokstaver foran nummeret',
     prefixExample: (id: string) => `Bilagene får ID som ${id}`,
     begins: 'Første dag i regnskapet',

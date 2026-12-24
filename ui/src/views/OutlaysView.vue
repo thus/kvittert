@@ -2,7 +2,7 @@
 import { computed, ref, useId, watchEffect } from 'vue'
 
 import { api } from '../api'
-import { idOf, isUnpaid, loadBooks, nameIn, usePath, yearOf, type Entry } from '../books'
+import { idOf, isUnpaid, loadBooks, nameIn, usePath, yearOf, type Entry, years } from '../books'
 import EntryRows from '../components/EntryRows.vue'
 import LoadFailed from '../components/LoadFailed.vue'
 import PayDialog from '../components/PayDialog.vue'
@@ -137,7 +137,7 @@ async function done() {
     <section class="stack tight" :aria-labelledby="`${id}-paid`">
       <div class="head">
         <h2 :id="`${id}-paid`">{{ t.outlay.paid }}</h2>
-        <YearField v-model="year" :books="books" />
+        <YearField v-model="year" :books="books" :years="years(books)" />
       </div>
       <EntryRows
         v-if="paid.length > 0"

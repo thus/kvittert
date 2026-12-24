@@ -12,6 +12,7 @@ export const books: Books = {
   unpaid: 0,
   unrecorded: 0,
   closings: [],
+  budgets: [],
   accounts: [
     bank,
     account('vipps', 1970, 'vipps', 'Vipps'),

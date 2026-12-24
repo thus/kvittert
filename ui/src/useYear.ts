@@ -4,16 +4,17 @@ import { useRoute, useRouter } from 'vue-router'
 import { years, yearOf, type Books } from './books'
 import { useLoad } from './useLoad'
 
-/** The year chosen, kept in the address: the current one to begin with. */
-export function useYear(books: Readonly<Ref<Books | undefined>>) {
+/** The year chosen of `those`, kept in the address: the current one to begin with. */
+export function useYear(books: Readonly<Ref<Books | undefined>>, those = years) {
   const route = useRoute()
   const router = useRouter()
   return computed({
     get: () => {
       if (!books.value) return 0
-      const all = years(books.value)
       const asked = Number(route.query.year)
-      return all.includes(asked) ? asked : (all[0] ?? yearOf(books.value, books.value.today))
+      return those(books.value).includes(asked)
+        ? asked
+        : (years(books.value)[0] ?? yearOf(books.value, books.value.today))
     },
     set: (year: number) => {
       void router.replace({ query: { ...route.query, year: String(year) } })

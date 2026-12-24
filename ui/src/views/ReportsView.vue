@@ -3,7 +3,7 @@ import { computed, onUnmounted, ref, watchEffect } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { api, signInAgain } from '../api'
-import { loadBooks, usePath, yearName, yearOf, type Entry } from '../books'
+import { loadBooks, usePath, yearName, yearOf, type Entry, years } from '../books'
 import AnnualAccounts from '../components/AnnualAccounts.vue'
 import CloseYearDialog from '../components/CloseYearDialog.vue'
 import GeneralLedger from '../components/GeneralLedger.vue'
@@ -152,7 +152,7 @@ async function saveAll() {
           {{ t.report[each] }}
         </button>
       </div>
-      <YearField v-model="year" :books="books" />
+      <YearField v-model="year" :books="books" :years="years(books)" />
       <div class="row out">
         <button type="button" class="btn" :disabled="!loaded" @click="save">
           {{ t.report.sheet }}
@@ -194,6 +194,11 @@ async function saveAll() {
         </p>
         <p v-if="closing" class="quiet">
           {{ t.closing.closed(formatMoment(closing.at), closing.by) }}
+        </p>
+        <p v-if="organization?.treasurer || books.budgets.length > 0" class="screen">
+          <RouterLink :to="`/reports/budget?year=${year}`">{{
+            t.budget.title(yearName(books, year))
+          }}</RouterLink>
         </p>
       </div>
       <div v-if="closable" class="notice closing screen">
