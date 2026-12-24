@@ -34,9 +34,9 @@ pub(super) fn routes() -> Router<AppState> {
 }
 
 #[derive(Deserialize)]
-struct Year {
+pub(super) struct Year {
     /// That it begins in.
-    year: i32,
+    pub(super) year: i32,
 }
 
 /// Refuses a change of what a closed year begins with, which is so for all
@@ -72,7 +72,7 @@ pub(super) async fn is_closed(
 
 /// Where a year is among the others.
 #[derive(sqlx::FromRow)]
-struct Standing {
+pub(super) struct Standing {
     first_day: Date,
     last_day: Date,
     today: Date,
@@ -83,12 +83,16 @@ struct Standing {
 }
 
 impl Standing {
-    fn closed(&self) -> bool {
+    pub(super) fn closed(&self) -> bool {
         self.closed_to >= Some(self.last_day)
     }
 }
 
-async fn standing(tx: &mut PgConnection, organization: Uuid, year: i32) -> Result<Standing> {
+pub(super) async fn standing(
+    tx: &mut PgConnection,
+    organization: Uuid,
+    year: i32,
+) -> Result<Standing> {
     if !(2000..=2100).contains(&year) {
         return Err(Error::NotFound);
     }

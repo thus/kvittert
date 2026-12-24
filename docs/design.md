@@ -4,7 +4,7 @@ Accounts for a parents' council (FAU): what comes in and goes out, by account an
 and the yearly accounts. The stack and look are those of Årshjul: Axum, SQLx and
 PostgreSQL behind a Vue 3 UI.
 
-Status: steps 1 to 4 of [what to build](#what-to-build-in-order) are built, and closing a year. The rest is to come.
+Status: all of [what to build](#what-to-build-in-order) is built.
 
 ## Names
 
@@ -213,6 +213,21 @@ activities get other names.
 What was left out is recorded in the open year. If the bank tells of it with a day of the closed one, the first open
 day is proposed. For what is wrong, an administrator opens the last closed year
 again, with a reason that is logged.
+
+### Budget
+
+A year can have a budget, and need not: without one, nothing is told of it anywhere but where to make it. Each
+line is an amount of a category, for an activity or for none, as the lines of entries are. So what was planned is
+compared with what came in the same two ways: by category in the yearly accounts, and by activity on its page.
+What has no budget is told to have none, rather than to be over it.
+
+- It stops nothing from being recorded, and does not touch balances.
+- The treasurer writes it, from nothing or from the budget or the accounts of the year before. What was for an
+  activity of a day then is for the one of the same name now, or left out, which is told. Everyone with
+  access can see it. The next year can have one before it begins, for the yearly meeting.
+- It can change through the year, each change is logged, and it stays once the year is closed.
+- A difference is what came less what was planned, so that less than nothing is worse than planned, also for
+  expenses.
 
 ## Reports
 

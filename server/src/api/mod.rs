@@ -2,6 +2,7 @@
 
 mod bank;
 mod books;
+mod budget;
 mod entries;
 mod organizations;
 mod payments;
@@ -61,6 +62,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .merge(bank::routes())
         .merge(reports::routes())
         .merge(years::routes())
+        .merge(budget::routes())
         .fallback(async || Error::NotFound)
 }
 

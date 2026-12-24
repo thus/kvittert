@@ -36,6 +36,7 @@ pub(crate) enum Kind {
     BankLineSkipped,
     YearClosed,
     YearOpened,
+    BudgetSet,
 }
 
 /// Adds what `user` does, in the transaction that does it.

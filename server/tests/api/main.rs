@@ -4,6 +4,7 @@
 
 mod bank;
 mod books;
+mod budget;
 mod migrations;
 mod outlays;
 mod years;

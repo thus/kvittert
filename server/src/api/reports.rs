@@ -30,6 +30,8 @@ struct Report {
     categories: Vec<OfCategory>,
     accounts: Vec<OfAccount>,
     activities: Vec<OfActivity>,
+    /// What was planned, in the same way.
+    budget: Vec<OfActivity>,
 }
 
 /// What came in is more than nothing, and what went out less.
@@ -129,6 +131,17 @@ async fn report(
     .bind(next)
     .fetch_all(&mut *tx)
     .await?;
+    let budget = sqlx::query_as(
+        "select b.activity_id as activity, b.category_id as category,
+                case c.kind when 'income' then b.amount else -b.amount end as amount
+         from budget_lines b join categories c on c.id = b.category_id
+         where b.organization_id = $1 and b.year = $2
+         order by c.number",
+    )
+    .bind(by.organization)
+    .bind(year)
+    .fetch_all(&mut *tx)
+    .await?;
     tx.commit().await?;
     let to = next.previous_day().unwrap_or(next);
     Ok(Json(Report {
@@ -137,5 +150,6 @@ async fn report(
         categories,
         accounts,
         activities,
+        budget,
     }))
 }

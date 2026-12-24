@@ -86,6 +86,8 @@ struct Books {
     #[serde(flatten)]
     settings: Settings,
     closings: Vec<Closing>,
+    /// The years that there is a budget for, by the year they begin in.
+    budgets: Vec<i32>,
     accounts: Vec<Account>,
     categories: Vec<Category>,
     activities: Vec<Activity>,
@@ -170,10 +172,12 @@ macro_rules! used {
                      where b.organization_id = a.organization_id and b.account_id = a.id))"
     };
     (categories) => {
-        "exists (select from postings p where p.category_id = c.id)"
+        "(exists (select from postings p where p.category_id = c.id)
+          or exists (select from budget_lines b where b.category_id = c.id))"
     };
     (activities) => {
-        "exists (select from postings p where p.activity_id = v.id)"
+        "(exists (select from postings p where p.activity_id = v.id)
+          or exists (select from budget_lines b where b.activity_id = v.id))"
     };
 }
 
@@ -186,7 +190,8 @@ async fn books(State(state): State<AppState>, by: Member) -> Result<Json<Books>>
                 last_number > 0 as used,
                 last_number > 0
                     or exists (select from bank_lines where organization_id = $1)
-                    or exists (select from closed_years where organization_id = $1) as settled,
+                    or exists (select from closed_years where organization_id = $1)
+                    or exists (select from budget_lines where organization_id = $1) as settled,
                 (now() at time zone 'Europe/Oslo')::date as today,
                 (select count(*) from entries e
                  where e.organization_id = $1 and e.kind = 'outlay'
@@ -204,6 +209,12 @@ async fn books(State(state): State<AppState>, by: Member) -> Result<Json<Books>>
          from closed_years c join users u on u.id = c.closed_by
          where c.organization_id = $1
          order by c.last_day desc",
+    )
+    .bind(by.organization)
+    .fetch_all(&state.db)
+    .await?;
+    let budgets = sqlx::query_scalar(
+        "select distinct year from budget_lines where organization_id = $1 order by year",
     )
     .bind(by.organization)
     .fetch_all(&state.db)
@@ -241,6 +252,7 @@ async fn books(State(state): State<AppState>, by: Member) -> Result<Json<Books>>
     Ok(Json(Books {
         settings,
         closings,
+        budgets,
         accounts,
         categories,
         activities,
@@ -272,7 +284,8 @@ async fn set(
         "update organizations set prefix = $2, begins = $3
          where id = $1 and last_number = 0
              and not exists (select from bank_lines where organization_id = $1)
-             and not exists (select from closed_years where organization_id = $1)",
+             and not exists (select from closed_years where organization_id = $1)
+             and not exists (select from budget_lines where organization_id = $1)",
     )
     .bind(by.organization)
     .bind(&prefix)
