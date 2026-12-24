@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, ref, useId, useTemplateRef, watchEffect } from 'vue'
+import { computed, ref, shallowRef, useId, useTemplateRef, watchEffect } from 'vue'
 
 import { api } from '../api'
 import { idOf, loadBooks, moneyIn, nameIn, openDay, usePath, type Entry } from '../books'
 import BankBalance from '../components/BankBalance.vue'
 import BankFileDialog from '../components/BankFileDialog.vue'
+import ConfirmAllDialog from '../components/ConfirmAllDialog.vue'
 import LoadFailed from '../components/LoadFailed.vue'
 import { followFocus } from '../focus'
 import { suggest, type BankLine, type Suggestion } from '../matching'
@@ -94,15 +95,21 @@ function confirmed(found: Suggestion): string {
   return t.banking.paid(found.pays.map((each) => idOf(now, each)).join(', '))
 }
 /** What is said of each, with its suggestion. */
-const rows = computed(() =>
-  shown.value.map((line) => {
+const describe = (lines: BankLine[]) =>
+  lines.map((line) => {
     const found = suggestions.value.get(line.id)
     const day = recordedOn(line)
     const moved = found && !('is' in found) && day !== line.day
     const what = found ? saying(found) : ''
     return { line, found, what: moved ? `${what} ${t.closing.recordedOn(formatDay(day))}` : what }
-  }),
+  })
+const rows = computed(() => describe(shown.value))
+/** All that something is suggested for. */
+const suggested = computed(() =>
+  describe(open.value).flatMap(({ line, found, what }) => (found ? [{ line, found, what }] : [])),
 )
+/** Those looked over, before all are confirmed. */
+const reviewed = shallowRef<typeof suggested.value>()
 
 const { busy, error, run } = useAction()
 const just = takeRecorded()
@@ -132,45 +139,66 @@ async function change(action: () => Promise<unknown>, done?: () => string) {
 /** What is recorded of each line, so that it is once however often one asks. */
 const makes = new Map<string, string>()
 const recordedOn = ({ day }: BankLine) => (books.value ? openDay(books.value, day) : day)
+function record(line: BankLine, found: Suggestion): Promise<unknown> {
+  if ('is' in found) {
+    return api.put(`${path}/bank/${line.id}`, { entry: found.is.id, skipped: false })
+  }
+  const made = makes.get(line.id) ?? crypto.randomUUID()
+  makes.set(line.id, made)
+  if ('moves' in found) {
+    const [from, to] =
+      line.amount > 0 ? [found.moves.id, line.account] : [line.account, found.moves.id]
+    const name = (id: string) => nameIn(books.value?.accounts ?? [], id)
+    return api.post(`${path}/entries`, {
+      id: made,
+      kind: 'transfer',
+      day: recordedOn(line),
+      description: t.entry.transferText(name(from), name(to)),
+      party: null,
+      noReceipt: '',
+      account: from,
+      to,
+      amount: Math.abs(line.amount),
+      lines: [],
+      receipts: [],
+      corrects: null,
+      bankLine: line.id,
+      unlessThere: true,
+    })
+  }
+  return api.post(`${path}/payments`, {
+    id: made,
+    day: recordedOn(line),
+    account: line.account,
+    outlays: found.pays.map((outlay) => outlay.id),
+    bankLine: line.id,
+  })
+}
 const confirm = (line: BankLine, found: Suggestion) =>
   change(
-    () => {
-      if ('is' in found) {
-        return api.put(`${path}/bank/${line.id}`, { entry: found.is.id, skipped: false })
-      }
-      const made = makes.get(line.id) ?? crypto.randomUUID()
-      makes.set(line.id, made)
-      if ('moves' in found) {
-        const [from, to] =
-          line.amount > 0 ? [found.moves.id, line.account] : [line.account, found.moves.id]
-        const name = (id: string) => nameIn(books.value?.accounts ?? [], id)
-        return api.post(`${path}/entries`, {
-          id: made,
-          kind: 'transfer',
-          day: recordedOn(line),
-          description: t.entry.transferText(name(from), name(to)),
-          party: null,
-          noReceipt: '',
-          account: from,
-          to,
-          amount: Math.abs(line.amount),
-          lines: [],
-          receipts: [],
-          corrects: null,
-          bankLine: line.id,
-          unlessThere: true,
-        })
-      }
-      return api.post(`${path}/payments`, {
-        id: made,
-        day: recordedOn(line),
-        account: line.account,
-        outlays: found.pays.map((outlay) => outlay.id),
-        bankLine: line.id,
-      })
-    },
+    () => record(line, found),
     () => confirmed(found),
   )
+function review() {
+  if (!busy.value) reviewed.value = suggested.value
+}
+/** One after the other. Those before one that fails are recorded, which is told. */
+async function confirmAll(all: typeof suggested.value) {
+  let done = 0
+  await change(
+    async () => {
+      for (const { line, found } of all) {
+        // What is moved is recorded once: the other account's transaction is then of that entry.
+        const now = 'moves' in found ? suggestions.value.get(line.id) : undefined
+        await record(line, now && 'is' in now ? now : found)
+        done++
+        if ('moves' in found) await reload()
+      }
+    },
+    () => t.banking.allConfirmed(all.length),
+  )
+  if (done > 0 && done < all.length) told.value = () => t.banking.someConfirmed(done, all.length)
+}
 const set = (line: BankLine, skipped: boolean) =>
   change(() => api.put(`${path}/bank/${line.id}`, { entry: null, skipped }))
 const undo = (file: Bank['imports'][number]) =>
@@ -198,7 +226,7 @@ async function added(say: () => string) {
 
 <template>
   <LoadFailed v-if="(!books || !loaded) && failed" :error="failed" @retry="reloadAll" />
-  <main v-else-if="books && loaded" id="main" class="page medium stack" tabindex="-1">
+  <main v-else-if="books && loaded" id="main" class="page stack" tabindex="-1">
     <div class="head">
       <h1>{{ t.bank }}</h1>
       <template v-if="treasurer && accounts.length > 0">
@@ -223,12 +251,23 @@ async function added(say: () => string) {
     <p role="status" :class="{ notice: told?.() }">{{ told?.() }}</p>
     <p v-if="loaded.lines.length === 0" class="empty">{{ t.banking.nothing }}</p>
     <template v-else>
-      <div ref="tabs" class="tabs" role="group" :aria-label="t.bank" tabindex="-1">
-        <button type="button" :aria-pressed="!all" @click="all = false">
-          {{ t.banking.open }} ({{ open.length }})
-        </button>
-        <button type="button" :aria-pressed="all" @click="all = true">
-          {{ t.banking.all }} ({{ loaded.lines.length }})
+      <div class="row between">
+        <div ref="tabs" class="tabs" role="group" :aria-label="t.bank" tabindex="-1">
+          <button type="button" :aria-pressed="!all" @click="all = false">
+            {{ t.banking.open }} ({{ open.length }})
+          </button>
+          <button type="button" :aria-pressed="all" @click="all = true">
+            {{ t.banking.all }} ({{ loaded.lines.length }})
+          </button>
+        </div>
+        <button
+          v-if="!all && suggested.length > 1"
+          type="button"
+          class="btn"
+          :aria-disabled="busy"
+          @click="review"
+        >
+          {{ t.banking.confirmAll(suggested.length) }}
         </button>
       </div>
       <p v-if="shown.length === 0" class="empty">{{ t.banking.nothingOpen }}</p>
@@ -345,6 +384,13 @@ async function added(say: () => string) {
         </li>
       </ul>
     </section>
+    <ConfirmAllDialog
+      v-if="reviewed"
+      :books="books"
+      :rows="reviewed"
+      @confirm="confirmAll(reviewed)"
+      @close="reviewed = undefined"
+    />
     <BankFileDialog
       v-if="file"
       :key="choice"
@@ -374,8 +420,8 @@ async function added(say: () => string) {
   display: none;
 }
 
-.tabs {
-  justify-self: start;
+.between {
+  justify-content: space-between;
 }
 
 li {
@@ -407,7 +453,7 @@ li {
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  min-width: 260px;
+  min-width: 290px;
 }
 
 .more {

@@ -149,9 +149,9 @@ For each line, the app suggests what it is:
 An outlay is not guessed for a text that has the ID of another. The file from DNB Bedrift may have no more than the
 name of who is paid, without the message, so the ID alone is not enough.
 
-The treasurer confirms, or records the line as something new, with day, amount and account filled in. A line that
-is not for the accounts is set aside. An entry and its line must be of the same amount on the same account. If the
-entry is reversed, the line is again to be recorded.
+The treasurer confirms, one by one or all that is suggested after looking over it, or records the line as something
+new, with day, amount and account filled in. A line that is not for the accounts is set aside. An entry and its line
+must be of the same amount on the same account. If the entry is reversed, the line is again to be recorded.
 
 ### Checking against the bank
 
@@ -254,7 +254,8 @@ them does not come, there is no file, rather than one that lacks something.
 
 ## Screens
 
-- **Overview**: balance of each account, what is owed, what is to be done, and the latest entries.
+- **Overview**: balance of each account, what is owed, what is to be done, the result of the year so far, and the
+  latest entries. Until the accounts are in use, it tells the treasurer what to begin with.
 - **Entries**: a table of all in a year, with search and filters.
 - **Outlays**: those to be paid, with IDs to copy, and those paid.
 - **Activities**, and a page for each.
