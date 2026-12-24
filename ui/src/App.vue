@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 
 import ConfirmDiscard from './components/ConfirmDiscard.vue'
@@ -37,6 +37,35 @@ const current = (path: string) =>
       ? 'true'
       : undefined
 
+/** Whether what phones have no room for in the bar is shown. */
+const more = ref(false)
+const opener = useTemplateRef<HTMLButtonElement>('opener')
+function closeMore() {
+  if (!more.value) return
+  more.value = false
+  // What had the focus may be gone.
+  opener.value?.focus()
+}
+const nav = useTemplateRef<HTMLElement>('nav')
+watch(
+  () => route.path,
+  () => {
+    more.value = false
+  },
+)
+// On phones the menu is wider than the screen: the page one is on is in view.
+watch(
+  [() => route.path, nav, language],
+  async () => {
+    await nextTick()
+    const at = nav.value?.querySelector<HTMLElement>('[aria-current]')
+    if (nav.value && at) {
+      nav.value.scrollLeft = at.offsetLeft - (nav.value.clientWidth - at.offsetWidth) / 2
+    }
+  },
+  { immediate: true },
+)
+
 // As the page is closed or left for another site, the browser asks itself.
 const hold = (event: BeforeUnloadEvent) => {
   if (anyUnsaved()) event.preventDefault()
@@ -70,26 +99,34 @@ async function switchLanguage() {
 <template>
   <a class="skip" href="#main">{{ t.skip }}</a>
   <header class="bar screen">
-    <div class="inner named">
+    <div class="inner" :class="{ more }" @keydown.esc="closeMore">
       <component
         :is="organization ? RouterLink : 'a'"
         v-bind="organization ? { to: '/' } : { href: '/' }"
         class="brand"
       >
-        <img src="/favicon.svg" alt="" width="28" height="28" />{{ t.app }}
+        <img src="/favicon.svg" alt="" width="28" height="28" />
+        <span :class="{ app: organization }">{{ t.app }}</span>
       </component>
-      <p v-if="organization" class="whose">
-        <span class="title">{{ organization.name }}</span>
-        <!-- Not of the router, as the page is loaded anew. -->
-        <a v-if="others" :href="ALL">{{ t.organizations.all }}</a>
-      </p>
+      <p v-if="organization" class="whose">{{ organization.name }}</p>
+      <button
+        ref="opener"
+        type="button"
+        class="btn small opener"
+        :aria-expanded="more"
+        @click="more = !more"
+      >
+        {{ t.more }}
+      </button>
+      <!-- Not of the router, as the page is loaded anew. -->
+      <a v-if="organization && others" :href="ALL" class="all">{{ t.organizations.all }}</a>
       <span class="name">{{ me.name }}</span>
       <button type="button" class="link" :lang="otherLanguage" @click="switchLanguage">
         {{ languageNames[otherLanguage] }}
       </button>
       <button type="button" class="link" @click="leave">{{ t.signOut }}</button>
     </div>
-    <nav v-if="pages.length > 0" :aria-label="t.menu">
+    <nav v-if="pages.length > 0" ref="nav" :aria-label="t.menu">
       <RouterLink
         v-for="page in pages"
         :key="page.path"
@@ -130,7 +167,7 @@ async function switchLanguage() {
   display: flex;
   align-items: center;
   gap: 10px;
-  max-width: 1400px;
+  max-width: var(--page);
   min-height: 56px;
   margin: 0 auto;
   padding: 8px 24px;
@@ -147,21 +184,20 @@ async function switchLanguage() {
 }
 
 .whose {
-  display: flex;
-  gap: 10px;
   min-width: 0;
+  overflow: hidden;
   padding-left: 12px;
   border-left: 1px solid var(--line-strong);
-}
-
-.whose .title {
-  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.whose a {
+.all {
   flex: none;
+}
+
+.opener {
+  display: none;
 }
 
 a.brand:hover {
@@ -177,10 +213,11 @@ a.brand:hover {
 }
 
 nav {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   gap: 0 20px;
-  max-width: 1400px;
+  max-width: var(--page);
   margin: 0 auto;
   padding: 0 24px;
 }
@@ -214,61 +251,79 @@ nav a[aria-current] {
   min-height: 24px;
 }
 
-/* Where it has no room beside the rest: on a line of its own, below, whole. */
+/* One line for whose it is, with the rest behind a button, and one for the pages, moved sideways. */
 @media (max-width: 640px) {
   nav {
-    gap: 0 14px;
+    flex-wrap: nowrap;
+    gap: 0 18px;
     padding: 0 16px;
+    overflow-x: auto;
+    scrollbar-width: none;
   }
 
   nav a {
+    flex: none;
     min-height: 44px;
+    margin-bottom: 0;
+  }
+
+  nav a:focus-visible {
+    outline-offset: -2px;
   }
 
   .inner {
     flex-wrap: wrap;
-    row-gap: 0;
+    gap: 0 10px;
+    min-height: 52px;
     padding: 4px 16px;
   }
 
-  /* As the first line is placed with nothing below it. */
-  .named {
-    padding-top: 6px;
+  .brand {
+    min-height: 44px;
   }
 
-  .brand {
-    margin-right: auto;
+  /* Its name is told of whose it is, but still read. */
+  .app {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 
   .whose {
-    order: 1;
-    flex-basis: 100%;
+    flex: 1;
     padding-left: 0;
     border-left: 0;
+    font-weight: 600;
   }
 
-  .whose .title {
-    white-space: normal;
-    overflow-wrap: anywhere;
+  .opener {
+    display: inline-flex;
+    min-height: 38px;
+    margin-left: auto;
   }
 
-  .name {
-    order: 1;
-    flex-basis: 100%;
-    padding-bottom: 8px;
-    color: var(--ink-2);
-    font-size: 14px;
+  .inner:not(.more) > :is(.all, .name, .link) {
+    display: none;
+  }
+
+  .inner > :is(.all, .name, .link) {
+    display: flex;
+    flex: 0 0 100%;
+    align-items: center;
+    min-height: 44px;
     text-align: left;
     white-space: normal;
     overflow-wrap: anywhere;
   }
 
-  .name:empty {
-    display: none;
+  .name {
+    color: var(--ink-2);
   }
 
-  .inner .link {
-    min-height: 44px;
+  .inner > .name:empty {
+    display: none;
   }
 }
 </style>
