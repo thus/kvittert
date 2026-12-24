@@ -662,6 +662,9 @@ export const nb = {
   inviteFirst: 'Du er den eneste som har tilgang. Inviter dem som skal føre eller se regnskapet.',
   people: 'Personer',
   peopleAbout: 'Bare de som er invitert, har tilgang. Alle her kan se hele regnskapet.',
+  rename: 'Endre navnet',
+  renameHint: 'Det nye navnet vises også på rapporter for tidligere år.',
+  renamed: 'Navnet er endret.',
   withAccess: 'Har tilgang',
   oneAdministrator:
     'Det er bare én administrator. Gi gjerne rollen til en til, så dere ikke blir stengt ute om noen slutter.',

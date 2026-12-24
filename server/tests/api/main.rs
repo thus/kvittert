@@ -375,6 +375,7 @@ fn organization_routes(path: &str) -> Vec<(Method, String)> {
     let id = Uuid::new_v4();
     [
         (Method::GET, "people".to_owned()),
+        (Method::PUT, "name".to_owned()),
         (Method::PUT, format!("members/{id}")),
         (Method::DELETE, format!("members/{id}")),
         (Method::POST, "invitations".to_owned()),
@@ -1055,6 +1056,36 @@ async fn what_is_done_is_kept_for_good() {
             let error = sqlx::query(change).execute(&app.db).await.unwrap_err();
             assert!(error.to_string().contains("only added to"), "{error}");
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_organization_can_get_another_name() {
+    with_app(async |app| {
+        let (ada, path) = app.organization().await;
+        let kari = app.join(&ada, &path, "kari", TREASURER).await;
+        let route = format!("{path}/name");
+        for (name, code) in [(" ", "required"), (&*"a".repeat(101), "too_long")] {
+            app.put(&ada, &route, json!({ "name": name }))
+                .await
+                .refused(422, code);
+        }
+        let new = json!({"name": " FAU  Solbakken skole "});
+        app.put(&ada, &route, new.clone()).await.ok();
+        // The same again is no change.
+        app.put(&ada, &route, new).await.ok();
+        let me = app.get(&kari, "/api/me").await.ok().json();
+        assert_eq!(me["organizations"][0]["name"], "FAU Solbakken skole");
+        let changes: Vec<Value> =
+            sqlx::query_scalar("select detail from changes where kind = 'organization_renamed'")
+                .fetch_all(&app.db)
+                .await
+                .unwrap();
+        assert_eq!(
+            changes,
+            [json!({"was": "FAU Solbakken", "is": "FAU Solbakken skole"})]
+        );
     })
     .await;
 }

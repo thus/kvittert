@@ -281,6 +281,9 @@ request is checked against it, and tests try each one from another organization.
 each. To go to another loads the page anew, so that nothing of the one is left in the other. An address without
 an ID is of the only one that someone has access to. Who has several chooses at `/ledgers`.
 
+An administrator can **change its name**, on the People page, which is logged. The address and what IDs begin with
+do not follow it. Reports have the name of today, also those of earlier years.
+
 **Made by who runs the server**, those in `LEDGER_OPERATOR_EMAILS`, for themselves or for someone else. In the
 latter case they get a link for its first administrator, and never have access themselves. Until that is used,
 they can make a new link in place of it, or withdraw the organization. After that they do not even see that it

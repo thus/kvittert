@@ -656,6 +656,9 @@ export const en: Text = {
     'You are the only one with access. Invite those who are to keep or see the accounts.',
   people: 'People',
   peopleAbout: 'Only people who are invited have access. Everyone here can see all the accounts.',
+  rename: 'Change the name',
+  renameHint: 'The new name is also shown on reports of earlier years.',
+  renamed: 'The name is changed.',
   withAccess: 'Have access',
   oneAdministrator:
     'There is only one administrator. Consider giving someone else the role too, so that you are not locked out if someone leaves.',

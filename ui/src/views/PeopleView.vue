@@ -5,8 +5,9 @@ import { api, type Invitation, type People, type Person } from '../api'
 import InviteDialog from '../components/InviteDialog.vue'
 import LoadFailed from '../components/LoadFailed.vue'
 import MemberDialog from '../components/MemberDialog.vue'
+import RenameDialog from '../components/RenameDialog.vue'
 import { followFocus } from '../focus'
-import { providerLabel, useMe, useOrganization, type SignInOption } from '../session'
+import { providerLabel, useMe, useOrganization, type Me, type SignInOption } from '../session'
 import { errorText, formatMoment, rolesText, t } from '../text'
 import { useAction, useLoad } from '../useLoad'
 import NotFoundView from './NotFoundView.vue'
@@ -34,6 +35,7 @@ const { busy, error: withdrawError, run } = useAction()
 const done = ref<() => string>()
 const inviteButton = useTemplateRef<HTMLButtonElement>('inviteButton')
 const inviting = ref(false)
+const renaming = ref(false)
 const changing = ref<Person>()
 watchEffect(() => {
   if (administrator) document.title = `${t.people} - ${t.app}`
@@ -105,6 +107,22 @@ async function removed(person: Person) {
   await changed(person, 'removed')
   await nextTick()
   inviteButton.value?.focus()
+}
+
+function startRename() {
+  done.value = undefined
+  renaming.value = true
+}
+function renamed(name: string) {
+  if (organization) organization.name = name
+  done.value = () => t.renamed
+}
+
+async function lookUpName() {
+  // It is told of the next time the page is loaded, if not now.
+  const now = await api.get<Me>('/api/me').catch(() => undefined)
+  const found = now?.organizations.find((each) => each.id === own)
+  if (organization && found) organization.name = found.name
 }
 
 async function withdraw(invitation: Invitation) {
@@ -188,7 +206,27 @@ async function withdraw(invitation: Invitation) {
           </li>
         </ul>
       </section>
+      <section v-if="organization" :aria-labelledby="`${id}-name`">
+        <h2 :id="`${id}-name`">{{ t.setUp.name }}</h2>
+        <ul class="list">
+          <li>
+            <div class="who">
+              <p class="name">{{ organization.name }}</p>
+            </div>
+            <button type="button" class="btn small" :aria-label="t.rename" @click="startRename">
+              {{ t.change }}
+            </button>
+          </li>
+        </ul>
+      </section>
     </div>
+    <RenameDialog
+      v-if="renaming && organization"
+      :organization="organization"
+      @renamed="renamed"
+      @unsure="lookUpName"
+      @close="renaming = false"
+    />
     <InviteDialog
       v-if="inviting"
       :organization="own"

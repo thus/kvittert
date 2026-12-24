@@ -1,4 +1,4 @@
-import { createApp, type Component } from 'vue'
+import { createApp, reactive, type Component } from 'vue'
 
 import { api, ApiError, type Offer } from './api'
 import App from './App.vue'
@@ -73,7 +73,8 @@ async function start() {
   }
   let me: Me
   try {
-    me = await api.get<Me>('/api/me')
+    // An organization can get another name while it is shown.
+    me = reactive(await api.get<Me>('/api/me'))
   } catch (error) {
     if (!(error instanceof ApiError) || error.status !== 401) throw error
     window.location.replace(signInUrl(pathname + search))
