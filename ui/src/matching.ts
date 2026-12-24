@@ -1,5 +1,5 @@
 // Guesses what records each transaction of the bank, for the treasurer to confirm.
-import { isUnpaid, type Account, type Books, type Entry, type Reference } from './books'
+import { isUnpaid, openDay, type Account, type Books, type Entry, type Reference } from './books'
 
 /** As the server tells it (server/src/api/bank.rs). */
 export interface BankLine {
@@ -76,6 +76,9 @@ export function suggest(
     .sort((a, b) => a.day.localeCompare(b.day))
     .map((line) => ({ line, named: outlaysIn(books, entries, line.description) }))
 
+  /** How far `entry` is from the line, or from the day that one would record it on. */
+  const away = ({ day }: BankLine, entry: Entry) =>
+    Math.min(apart(entry.day, day), apart(entry.day, openDay(books, day)))
   const pay = (line: BankLine, outlays: Entry[]) => {
     found.set(line.id, { pays: outlays })
     for (const outlay of outlays) unpaid.delete(outlay)
@@ -88,13 +91,13 @@ export function suggest(
           entry.kind !== 'reversal' &&
           !entry.reversedBy &&
           !linked.has(`${entry.id} ${line.account}`) &&
-          apart(entry.day, line.day) <= DAYS &&
+          away(line, entry) <= DAYS &&
           entry.postings.some(
             ({ account, amount }) => account === line.account && amount === line.amount,
           ) &&
           like(entry),
       )
-      .sort((a, b) => apart(a.day, line.day) - apart(b.day, line.day))
+      .sort((a, b) => away(line, a) - away(line, b))
     if (!nearest) return
     found.set(line.id, { is: nearest })
     linked.add(`${nearest.id} ${line.account}`)
@@ -103,7 +106,7 @@ export function suggest(
   // Those with IDs first, for none of what they name to be taken by one that only is of as much.
   for (const { line, named } of open) {
     const outlays = [...unpaid]
-      .filter(({ number, day }) => named.has(number) && day <= line.day)
+      .filter(({ number, day }) => named.has(number) && day <= openDay(books, line.day))
       .sort((a, b) => a.number - b.number)
     const total = outlays.reduce((sum, outlay) => sum + outlay.total, 0)
     if (outlays.length > 0 && total === line.amount) pay(line, outlays)
@@ -125,7 +128,7 @@ export function suggest(
     if (!found.has(line.id)) link(line, (entry) => isTo(entry, line.description))
     if (found.has(line.id) || named.size > 0) continue
     const owed = [...unpaid]
-      .filter((outlay) => outlay.day <= line.day && isTo(outlay, line.description))
+      .filter((outlay) => outlay.day <= openDay(books, line.day) && isTo(outlay, line.description))
       .sort((a, b) => a.number - b.number)
     const alike = owed.filter(({ total }) => total === line.amount)
     const total = owed.reduce((sum, outlay) => sum + outlay.total, 0)
@@ -137,7 +140,7 @@ export function suggest(
   for (const { line, named } of open) {
     if (found.has(line.id) || named.size > 0) continue
     const [outlay, another] = [...unpaid].filter(
-      ({ total, day }) => total === line.amount && day <= line.day,
+      ({ total, day }) => total === line.amount && day <= openDay(books, line.day),
     )
     if (!outlay || another) continue
     const toAnother = [...unpaid].some((each) => isTo(each, line.description))

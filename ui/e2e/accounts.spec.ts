@@ -328,7 +328,9 @@ test('saves a whole year, with its receipts, as one file', async ({ page }) => {
   go()
   const saved = await saving
   expect(saved.suggestedFilename()).toBe('FAU Solbakken 2026-27.zip')
-  await expect(page.getByRole('status')).toHaveText('Filen med alt for 2026/27 er lastet ned.')
+  await expect(page.getByRole('status').filter({ hasText: 'lastet ned' })).toHaveText(
+    'Filen med alt for 2026/27 er lastet ned.',
+  )
   expect(saves).toBe(1)
   const file = await readFile(await saved.path())
   for (const name of ['Årsregnskap', 'Hovedbok', 'Journal']) {

@@ -64,6 +64,12 @@ export const en: Text = {
     not_a_day: 'Choose a date.',
     before_start: 'The date is before the accounts begin.',
     in_future: 'The date has not been yet.',
+    year_closed: 'The year is closed, so nothing in it can be changed.',
+    year_not_over: 'The year is not over yet.',
+    year_before_open: 'The year before has to be closed first.',
+    year_after_closed: 'The year after is closed, and has to be opened first.',
+    year_unrecorded: 'Some transactions from the bank in the year are not recorded.',
+    year_apart: 'An account does not match the bank at the end of the year.',
     paid_before: 'An outlay cannot be paid before it was bought.',
     not_a_line: 'The text has characters that cannot be used.',
     too_many_lines: 'The file has too many transactions. Download a shorter period.',
@@ -418,6 +424,57 @@ export const en: Text = {
       count === 1
         ? '1 transaction from the bank is to be recorded'
         : `${String(count)} transactions from the bank are to be recorded`,
+  },
+  closing: {
+    title: (year) => `Close ${year}`,
+    text: 'Once the year is closed, nothing can be recorded, corrected or reversed in it. The balances carry on to the next year by themselves.',
+    asOf: (day) => `As of ${day}`,
+    unrecorded: (count) =>
+      count === 1
+        ? '1 transaction from the bank is not recorded'
+        : `${String(count)} transactions from the bank are not recorded`,
+    apart: (account) => `${account} does not match the bank`,
+    checkedTo: (account, day) => `${account} is checked against the bank to ${day}`,
+    later: (count) =>
+      count === 0
+        ? 'If there were transactions after that, upload a newer file.'
+        : count === 1
+          ? '1 entry is from later in the year. Upload a newer file to check it.'
+          : `${String(count)} entries are from later in the year. Upload a newer file to check them.`,
+    unseenHint:
+      'Link the entries to the transactions of the bank. If a date or amount is wrong, correct the entry. If the bank has them on a later day, upload a newer file.',
+    aside: 'It may also be a transaction that is set aside.',
+    rest: (amount) =>
+      `${amount} kr is unexplained. The opening balance may be wrong, or a file from the bank is missing.`,
+    recordedOn: (day) => `Recorded ${day}, as the year before is closed.`,
+    bankDay: (day) =>
+      `The bank has it on ${day}, but that year is closed. So it is recorded in the next year.`,
+    unchecked: (account) => `${account} is not checked against the bank. The accounts say it had`,
+    onItsWay: (account) => `${account} had money that had not come to the bank`,
+    cash: (account) => `${account} should have had`,
+    unpaid: (count) =>
+      count === 1 ? '1 outlay was not paid' : `${String(count)} outlays were not paid`,
+    withoutReceipt: (count) =>
+      count === 1
+        ? '1 purchase has an explanation instead of a receipt'
+        : `${String(count)} purchases have an explanation instead of a receipt`,
+    first: 'To be settled',
+    nothing: 'Nothing remains. All of it matches the bank.',
+    stopped: 'The year can be closed once what is to be settled is in order.',
+    close: 'Close the year',
+    over: 'The year is over. Once its accounts are approved, you can close it, so that they cannot be changed.',
+    closed: (when, who) => `Closed ${when} by ${who}`,
+    isClosed: (year) => `${year} is closed.`,
+    isOpen: (year) => `${year} is open again.`,
+    open: 'Open the year again',
+    openTitle: (year) => `Open ${year} again`,
+    openText:
+      'The treasurer can then record and correct in the year again. Accounts that are approved may thus be changed. Who opened it, and why, is kept.',
+    openWhy: 'Why?',
+    openWrong: 'Write why.',
+    entryStays: (year) =>
+      `${year} is closed, so the entry cannot be corrected or reversed. An administrator can open the last closed year again under Reports.`,
+    openingStays: 'Cannot be changed after a year is closed.',
   },
   report: {
     accounts: 'Annual accounts',

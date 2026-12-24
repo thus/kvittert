@@ -10,6 +10,8 @@ import {
   nameIn,
   stateOf,
   usePath,
+  yearName,
+  yearOf,
   type Entry,
   type Receipt,
   type Reference,
@@ -58,6 +60,11 @@ watchEffect(() => {
 const stands = computed(() => entry.value?.kind !== 'reversal' && !entry.value?.reversedBy)
 /** One that is paid is not reversed before its payment is. */
 const reversible = computed(() => stands.value && !entry.value?.paidBy)
+/** Whether it is of a year that is closed, in which nothing changes. */
+const closed = computed(
+  () =>
+    books.value !== undefined && entry.value !== undefined && entry.value.day < books.value.open,
+)
 const partyLabel = computed(() => {
   // Of money that moved nowhere, or what undid that.
   if (!entry.value?.account) return t.entry.outlayOf
@@ -187,7 +194,7 @@ async function reversed() {
         {{ t.pay.register }}
       </button>
       <button type="button" class="btn" @click="copy">{{ t.entry.copyId }}</button>
-      <template v-if="treasurer && stands">
+      <template v-if="treasurer && stands && !closed">
         <RouterLink
           v-if="entry.kind !== 'payment'"
           :to="`/entries/${entry.id}/correct`"
@@ -200,7 +207,10 @@ async function reversed() {
       </template>
       <span role="status">{{ told?.() }}</span>
     </div>
-    <p v-if="treasurer && stands && !reversible" class="hint">{{ t.entry.paidStays }}</p>
+    <p v-if="treasurer && stands && closed" class="hint">
+      {{ t.closing.entryStays(yearName(books, yearOf(books, entry.day))) }}
+    </p>
+    <p v-else-if="treasurer && stands && !reversible" class="hint">{{ t.entry.paidStays }}</p>
 
     <section class="sheet stack" :aria-label="name">
       <dl>

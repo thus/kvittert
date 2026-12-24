@@ -3,16 +3,18 @@ import { computed, onUnmounted, ref, watchEffect } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { api, signInAgain } from '../api'
-import { loadBooks, usePath, yearName, type Entry } from '../books'
+import { loadBooks, usePath, yearName, yearOf, type Entry } from '../books'
 import AnnualAccounts from '../components/AnnualAccounts.vue'
+import CloseYearDialog from '../components/CloseYearDialog.vue'
 import GeneralLedger from '../components/GeneralLedger.vue'
 import JournalTable from '../components/JournalTable.vue'
 import LoadFailed from '../components/LoadFailed.vue'
+import OpenYearDialog from '../components/OpenYearDialog.vue'
 import YearField from '../components/YearField.vue'
-import { followFocus } from '../focus'
+import { focusPage, followFocus } from '../focus'
 import { download, isOver, type Report } from '../reports'
 import { useOrganization } from '../session'
-import { errorText, formatDay, t } from '../text'
+import { errorText, formatDay, formatMoment, t } from '../text'
 import { useAction } from '../useLoad'
 import { loadOfYear, useYear } from '../useYear'
 import { gatherYear, KINDS, sheetOf, yearFileName, type Kind } from '../yearFile'
@@ -38,6 +40,43 @@ const {
   ])
   return { report, entries }
 })
+/** The closing of the year, if it is closed. */
+const closing = computed(() => books.value?.closings.find((each) => each.year === year.value))
+/** Whether it is the next to be closed. */
+const closable = computed(
+  () =>
+    organization?.treasurer === true &&
+    books.value !== undefined &&
+    loaded.value !== undefined &&
+    isOver(books.value, loaded.value.report) &&
+    yearOf(books.value, books.value.open) === year.value,
+)
+/** Whether it is the last that is closed, so that it can be opened. */
+const openable = computed(
+  () =>
+    organization?.administrator === true &&
+    closing.value !== undefined &&
+    books.value?.closings[0] === closing.value,
+)
+/** With what is in the year by now, for one to see what one closes. */
+function beginClosing() {
+  changing.value = 'closing'
+  void reload()
+}
+const changing = ref<'closing' | 'opening'>()
+/** What was done with which year. */
+const changed = ref<{ year: number; text: string }>()
+async function reloadChanged() {
+  const of = year.value
+  const before = closing.value !== undefined
+  // Others may have recorded in it until then.
+  await Promise.all([reloadBooks(), reload()])
+  // The button that was pressed is gone.
+  void focusPage()
+  if (!books.value || (closing.value !== undefined) === before) return
+  const name = yearName(books.value, of)
+  changed.value = { year: of, text: before ? t.closing.isOpen(name) : t.closing.isClosed(name) }
+}
 const failed = computed(() => booksError.value ?? loadError.value)
 followFocus(() => books.value !== undefined && begun.value)
 const title = computed(() =>
@@ -140,6 +179,9 @@ async function saveAll() {
       <span role="status">{{ told?.() }}</span>
       {{ gathering && come.all > 0 ? t.report.fetched(come.count, come.all) : '' }}
     </p>
+    <p role="status" :class="changed?.year === year ? 'notice screen' : 'sr-only'">
+      {{ changed?.year === year ? changed.text : '' }}
+    </p>
     <template v-if="loaded">
       <div>
         <p class="quiet">{{ organization?.name }}</p>
@@ -150,7 +192,21 @@ async function saveAll() {
         <p v-if="!isOver(books, loaded.report)" class="quiet">
           {{ t.report.soFar(formatDay(books.today)) }}
         </p>
+        <p v-if="closing" class="quiet">
+          {{ t.closing.closed(formatMoment(closing.at), closing.by) }}
+        </p>
       </div>
+      <div v-if="closable" class="notice closing screen">
+        <p>{{ t.closing.over }}</p>
+        <button type="button" class="btn" @click="beginClosing">
+          {{ t.closing.close }}
+        </button>
+      </div>
+      <p v-if="openable" class="screen">
+        <button type="button" class="btn" @click="changing = 'opening'">
+          {{ t.closing.open }}
+        </button>
+      </p>
       <AnnualAccounts v-if="kind === 'accounts'" :books="books" :report="loaded.report" />
       <p v-else-if="loaded.entries.length === 0" class="empty">{{ t.report.empty }}</p>
       <GeneralLedger
@@ -160,6 +216,21 @@ async function saveAll() {
         :entries="loaded.entries"
       />
       <JournalTable v-else :books="books" :entries="loaded.entries" />
+      <CloseYearDialog
+        v-if="changing === 'closing'"
+        :books="books"
+        :year="year"
+        :last-day="loaded.report.to"
+        @changed="reloadChanged"
+        @close="changing = undefined"
+      />
+      <OpenYearDialog
+        v-if="changing === 'opening'"
+        :books="books"
+        :year="year"
+        @changed="reloadChanged"
+        @close="changing = undefined"
+      />
     </template>
   </main>
 </template>
@@ -174,6 +245,14 @@ async function saveAll() {
 
 .out {
   margin-left: auto;
+}
+
+.closing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
 }
 
 @media (max-width: 640px) {

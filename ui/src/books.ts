@@ -49,11 +49,20 @@ export interface Activity {
   used: boolean
 }
 
+export interface Closing {
+  /** The calendar year it begins in. */
+  year: number
+  by: string
+  at: string
+}
+
 export interface Books {
   /** What IDs begin with. */
   prefix: string
   /** The first day of the accounts, and of a year. */
   begins: string
+  /** The first day of the first year that is not closed, before which nothing is recorded. */
+  open: string
   /** Whether anything is recorded. */
   used: boolean
   /** Whether neither `prefix` nor `begins` can change, also as there are transactions. */
@@ -63,6 +72,8 @@ export interface Books {
   unpaid: number
   /** How many transactions of the bank are neither recorded nor set aside. */
   unrecorded: number
+  /** The years that are closed, the latest first. */
+  closings: Closing[]
   accounts: Account[]
   categories: Category[]
   activities: Activity[]
@@ -173,6 +184,9 @@ export const yearName = (books: Books, year: number) =>
   monthOf(books.begins) === 1
     ? String(year)
     : `${String(year)}/${String((year + 1) % 100).padStart(2, '0')}`
+
+/** The day to record what happened on `day`: what is of a closed year is so as the next begins. */
+export const openDay = ({ open }: Books, day: string) => (day < open ? open : day)
 
 /** Those there are accounts of, the latest first. */
 export function years(books: Books): number[] {

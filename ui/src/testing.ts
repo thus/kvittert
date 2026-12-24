@@ -5,11 +5,13 @@ export const bank = account('bank', 1920, 'bank', 'Brukskonto')
 export const books: Books = {
   prefix: 'FAU',
   begins: '2026-08-01',
+  open: '2026-08-01',
   used: true,
   settled: true,
   today: '2026-12-22',
   unpaid: 0,
   unrecorded: 0,
+  closings: [],
   accounts: [
     bank,
     account('vipps', 1970, 'vipps', 'Vipps'),

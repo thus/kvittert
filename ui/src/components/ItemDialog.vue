@@ -78,8 +78,10 @@ const numberHint = computed(() => {
   return t.setting.numberHints[owed ? 'owed' : 'account']
 })
 const opening = ref(writeAmount(account?.opening ?? 0))
+/** Whether a closed year begins with it, so that it stays. */
+const openingStays = (books.value?.closings.length ?? 0) > 0
 /** Whether it can still be deleted. */
-const unused = what.item?.used === false
+const unused = what.item?.used === false && !(openingStays && !!account?.opening)
 const day = ref(what.of === 'activities' ? (what.item?.day ?? '') : '')
 const inUse = ref(!what.item?.closed)
 
@@ -235,8 +237,14 @@ async function remove() {
           inputmode="decimal"
           autocomplete="off"
           :aria-invalid="wrongOpening"
-          :aria-describedby="wrongOpening ? `${id}-opening-error` : undefined"
+          :readonly="openingStays"
+          :aria-describedby="
+            wrongOpening ? `${id}-opening-error` : openingStays ? `${id}-opening-stays` : undefined
+          "
         />
+        <p v-if="openingStays" :id="`${id}-opening-stays`" class="hint">
+          {{ t.closing.openingStays }}
+        </p>
         <p v-if="wrongOpening" :id="`${id}-opening-error`" class="field-error small">
           {{ errorText(error) }}
         </p>
@@ -292,6 +300,11 @@ dialog {
 
 .optional {
   font-weight: 400;
+}
+
+.stack input:read-only:not([type='checkbox']) {
+  background: var(--sunken);
+  color: var(--ink-2);
 }
 
 h2 {

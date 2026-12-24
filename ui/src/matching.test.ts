@@ -155,3 +155,16 @@ it('knows what is recorded already, once and within some days', () => {
   expect(told(books, [recorded, line('a', -75)], bought)).toEqual({ a: 'is 1' })
   expect(told(books, [{ ...line('a', -75), account: 'vipps' }], bought)).toEqual({})
 })
+
+it('looks for what is of a closed year as the next begins, too', () => {
+  const closed = { ...books, open: '2026-10-01' }
+  const lines = [line('a', -100, 'Kiwi', '2026-08-12')]
+  const later = { ...entry(1, 'expense', -100), day: '2026-10-02' }
+  expect(told(closed, lines, [later])).toEqual({ a: 'is 1' })
+  expect(told(books, lines, [later])).toEqual({})
+  expect(told(closed, lines, [{ ...later, day: '2026-08-13' }])).toEqual({ a: 'is 1' })
+  // Also an outlay that was left out, and is recorded in the next.
+  const outlay = { ...entry(1, 'outlay', -100), day: '2026-10-01' }
+  expect(told(closed, lines, [outlay])).toEqual({ a: 'pays 1' })
+  expect(told(books, lines, [outlay])).toEqual({})
+})

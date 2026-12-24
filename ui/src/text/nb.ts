@@ -63,6 +63,12 @@ export const nb = {
     not_a_day: 'Velg en dato.',
     before_start: 'Datoen er før regnskapet begynner.',
     in_future: 'Datoen har ikke vært ennå.',
+    year_closed: 'Året er avsluttet, så ingenting kan endres i det.',
+    year_not_over: 'Året er ikke slutt ennå.',
+    year_before_open: 'Året før må avsluttes først.',
+    year_after_closed: 'Året etter er avsluttet, og må åpnes først.',
+    year_unrecorded: 'Noen transaksjoner fra banken i året er ikke ført.',
+    year_apart: 'En konto stemmer ikke med banken ved årets slutt.',
     paid_before: 'Et utlegg kan ikke være betalt før det ble kjøpt.',
     not_a_line: 'Teksten har tegn som ikke kan brukes.',
     too_many_lines: 'Filen har for mange transaksjoner. Last ned en kortere periode.',
@@ -421,6 +427,58 @@ export const nb = {
       count === 1
         ? '1 transaksjon fra banken skal føres'
         : `${String(count)} transaksjoner fra banken skal føres`,
+  },
+  closing: {
+    title: (year: string) => `Avslutt ${year}`,
+    text: 'Når året er avsluttet, kan ingenting føres, rettes eller føres tilbake i det. Saldoene går videre til neste år av seg selv.',
+    asOf: (day: string) => `Per ${day}`,
+    unrecorded: (count: number) =>
+      count === 1
+        ? '1 transaksjon fra banken er ikke ført'
+        : `${String(count)} transaksjoner fra banken er ikke ført`,
+    apart: (account: string) => `${account} stemmer ikke med banken`,
+    checkedTo: (account: string, day: string) => `${account} er sjekket mot banken til ${day}`,
+    later: (count: number) =>
+      count === 0
+        ? 'Kom det transaksjoner etter det, laster du opp en nyere fil.'
+        : count === 1
+          ? '1 bilag er fra senere i året. Last opp en nyere fil for å sjekke det.'
+          : `${String(count)} bilag er fra senere i året. Last opp en nyere fil for å sjekke dem.`,
+    unseenHint:
+      'Knytt bilagene til transaksjonene i banken. Er datoen eller beløpet feil, retter du bilaget. Har banken dem på en senere dag, laster du opp en nyere fil.',
+    aside: 'Det kan også være en transaksjon som er lagt til side.',
+    rest: (amount: string) =>
+      `${amount} kr er uforklart. Saldoen ved starten kan være feil, eller det mangler en fil fra banken.`,
+    recordedOn: (day: string) => `Føres ${day}, fordi året før er avsluttet.`,
+    bankDay: (day: string) =>
+      `I banken er datoen ${day}, men det året er avsluttet. Derfor føres transaksjonen i det neste året.`,
+    unchecked: (account: string) =>
+      `${account} er ikke sjekket mot banken. Regnskapet sier det var`,
+    onItsWay: (account: string) => `${account} hadde penger som ikke var kommet til banken`,
+    cash: (account: string) => `${account} skal ha hatt`,
+    unpaid: (count: number) =>
+      count === 1 ? '1 utlegg var ikke betalt' : `${String(count)} utlegg var ikke betalt`,
+    withoutReceipt: (count: number) =>
+      count === 1
+        ? '1 kjøp har forklaring i stedet for kvittering'
+        : `${String(count)} kjøp har forklaring i stedet for kvittering`,
+    first: 'Må ordnes',
+    nothing: 'Ingenting gjenstår. Alt stemmer med banken.',
+    stopped: 'Året kan avsluttes når det som må ordnes, er i orden.',
+    close: 'Avslutt året',
+    over: 'Året er slutt. Når regnskapet er godkjent, kan du avslutte det, slik at det ikke kan endres.',
+    closed: (when: string, who: string) => `Avsluttet ${when} av ${who}`,
+    isClosed: (year: string) => `${year} er avsluttet.`,
+    isOpen: (year: string) => `${year} er åpnet igjen.`,
+    open: 'Åpne året igjen',
+    openTitle: (year: string) => `Åpne ${year} igjen`,
+    openText:
+      'Da kan kassereren igjen føre og rette i året. Et regnskap som er godkjent, kan dermed bli endret. Hvem som åpnet det, og hvorfor, blir lagret.',
+    openWhy: 'Hvorfor?',
+    openWrong: 'Skriv hvorfor.',
+    entryStays: (year: string) =>
+      `${year} er avsluttet, så bilaget kan ikke rettes eller føres tilbake. En administrator kan åpne det siste avsluttede året igjen under Rapporter.`,
+    openingStays: 'Kan ikke endres etter at et år er avsluttet.',
   },
   report: {
     accounts: 'Årsregnskap',

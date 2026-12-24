@@ -8,6 +8,7 @@ import {
   loadBooks,
   moneyIn,
   nameIn,
+  openDay,
   NEW_KINDS,
   numbered,
   usePath,
@@ -66,11 +67,13 @@ const {
   },
 )
 const failed = computed(() => booksError.value ?? wrongError.value ?? lineError.value)
-/** Neither a reversal, a payment nor what is reversed is corrected. */
+/** Neither a reversal, a payment, what is reversed nor what is of a closed year is corrected. */
 const correctable = computed(
   () =>
     !wrong.value ||
-    (NEW_KINDS.some((kind) => kind === wrong.value?.kind) && !wrong.value.reversedBy),
+    (NEW_KINDS.some((kind) => kind === wrong.value?.kind) &&
+      !wrong.value.reversedBy &&
+      !(books.value && wrong.value.day < books.value.open)),
 )
 const ready = computed(
   () => books.value !== undefined && wrong.value !== undefined && line.value !== undefined,
@@ -130,7 +133,7 @@ watch(
     const amount = bank ? writeAmount(Math.abs(bank.amount)) : ''
     draft.value = {
       kind: kind && kinds.includes(kind) ? kind : (kinds[0] ?? 'expense'),
-      day: from?.day ?? bank?.day ?? books.value.today,
+      day: from?.day ?? (bank ? openDay(books.value, bank.day) : books.value.today),
       description: from?.description ?? bank?.description.slice(0, 200) ?? '',
       party: from?.party ?? '',
       account:
@@ -238,8 +241,8 @@ const wrongs = computed<Partial<Record<string, string>>>(() => {
     if (!category) found[`category-${String(key)}`] = texts.category
   }
   if (!now.day) found.day = texts.day
-  else if (now.day < books.value.begins || now.day > books.value.today) {
-    found.day = texts.dayRange(formatDay(books.value.begins))
+  else if (now.day < books.value.open || now.day > books.value.today) {
+    found.day = texts.dayRange(formatDay(books.value.open))
   }
   if (!transfers.value && !now.description.trim()) found.description = texts.description
   if (!now.account) found.account = texts.account
@@ -430,14 +433,20 @@ watchEffect(() => {
           <input
             v-model="draft.day"
             type="date"
-            :min="books.begins"
+            :min="books.open"
             :max="books.today"
             v-bind="checked('day', `${id}-day-hint`)"
           />
           <p v-if="wrongs.day" :id="`${id}-day-error`" class="field-error small">
             {{ wrongs.day }}
           </p>
-          <p :id="`${id}-day-hint`" class="hint">{{ t.entry.dayHints[draft.kind] }}</p>
+          <p :id="`${id}-day-hint`" class="hint">
+            {{
+              line && line.day < books.open
+                ? t.closing.bankDay(formatDay(line.day))
+                : t.entry.dayHints[draft.kind]
+            }}
+          </p>
         </div>
         <div class="field">
           <label :for="`${id}-account`">{{

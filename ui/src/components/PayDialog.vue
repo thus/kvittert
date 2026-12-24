@@ -20,8 +20,8 @@ const from = new Set(outlays.map(({ payFrom }) => payFrom))
 const day = ref(books.today)
 const account = ref(from.size === 1 ? (outlays[0]?.payFrom ?? '') : '')
 const accounts = moneyIn(books).filter(({ id, closed }) => !closed || id === account.value)
-/** The day the last of them was bought, before which they were not paid. */
-const first = outlays.reduce((last, each) => (each.day > last ? each.day : last), books.begins)
+/** The day the last of them was bought, before which they were not paid, or of a year still open. */
+const first = outlays.reduce((last, each) => (each.day > last ? each.day : last), books.open)
 const total = outlays.reduce((sum, each) => sum + Math.abs(each.total), 0)
 
 const { busy, error, run } = useAction()

@@ -2,7 +2,7 @@
 import { computed, ref, useId, useTemplateRef, watchEffect } from 'vue'
 
 import { api } from '../api'
-import { idOf, loadBooks, moneyIn, nameIn, usePath, type Entry } from '../books'
+import { idOf, loadBooks, moneyIn, nameIn, openDay, usePath, type Entry } from '../books'
 import BankBalance from '../components/BankBalance.vue'
 import BankFileDialog from '../components/BankFileDialog.vue'
 import LoadFailed from '../components/LoadFailed.vue'
@@ -97,7 +97,10 @@ function confirmed(found: Suggestion): string {
 const rows = computed(() =>
   shown.value.map((line) => {
     const found = suggestions.value.get(line.id)
-    return { line, found, what: found ? saying(found) : '' }
+    const day = recordedOn(line)
+    const moved = found && !('is' in found) && day !== line.day
+    const what = found ? saying(found) : ''
+    return { line, found, what: moved ? `${what} ${t.closing.recordedOn(formatDay(day))}` : what }
   }),
 )
 
@@ -128,6 +131,7 @@ async function change(action: () => Promise<unknown>, done?: () => string) {
 
 /** What is recorded of each line, so that it is once however often one asks. */
 const makes = new Map<string, string>()
+const recordedOn = ({ day }: BankLine) => (books.value ? openDay(books.value, day) : day)
 const confirm = (line: BankLine, found: Suggestion) =>
   change(
     () => {
@@ -143,7 +147,7 @@ const confirm = (line: BankLine, found: Suggestion) =>
         return api.post(`${path}/entries`, {
           id: made,
           kind: 'transfer',
-          day: line.day,
+          day: recordedOn(line),
           description: t.entry.transferText(name(from), name(to)),
           party: null,
           noReceipt: '',
@@ -159,7 +163,7 @@ const confirm = (line: BankLine, found: Suggestion) =>
       }
       return api.post(`${path}/payments`, {
         id: made,
-        day: line.day,
+        day: recordedOn(line),
         account: line.account,
         outlays: found.pays.map((outlay) => outlay.id),
         bankLine: line.id,
