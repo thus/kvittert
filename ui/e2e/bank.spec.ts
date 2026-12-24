@@ -83,8 +83,8 @@ test('records outlays, and that one is paid', async ({ page }) => {
   await dialog.getByRole('button', { name: 'Registrer utbetaling' }).click()
   await expect(dialog).toHaveCount(0)
   await expect(page.getByText(shown(`9. nov. 2026, ${bank}`))).toBeVisible()
-  await expect(page.getByText(/må utbetalingen føres tilbake først/)).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Før tilbake' })).toHaveCount(0)
+  await expect(page.getByText(/må utbetalingen nulles ut først/)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Null ut bilaget' })).toHaveCount(0)
   await expectSound(page)
 
   await goTo(page, 'Utlegg')
@@ -104,10 +104,10 @@ test('reverses a payment, and pays two at once', async ({ page }) => {
   await expect(page.getByText(/FAU-\d+ · Utbetaling/)).toBeVisible()
   await expect(page.getByRole('link', { name: 'Rett', exact: true })).toHaveCount(0)
   await expectSound(page)
-  await page.getByRole('button', { name: 'Før tilbake' }).click()
+  await page.getByRole('button', { name: 'Null ut bilaget' }).click()
   await page.getByRole('dialog').getByLabel('Hvorfor?').fill('Feil dag')
-  await page.getByRole('dialog').getByRole('button', { name: 'Før tilbake' }).click()
-  await expect(page.getByText('Tilbakeført', { exact: true })).toBeVisible()
+  await page.getByRole('dialog').getByRole('button', { name: 'Null ut bilaget' }).click()
+  await expect(page.getByText('Nullet ut', { exact: true })).toBeVisible()
 
   await goTo(page, 'Utlegg')
   for (const what of [pizza, juice]) {
@@ -173,6 +173,7 @@ test('records what a file from the bank has', async ({ page }) => {
   const used = page.url()
   await expect(page.getByLabel('Beløp')).toHaveValue('120,00')
   await expect(page.getByLabel('Dato')).toHaveValue('2026-11-05')
+  await page.getByLabel('Har ikke kvittering').check()
   await page.getByLabel('Hvorfor mangler kvitteringen?').fill('Borte')
   await pick(page.getByLabel('Kategori'), 'Mat og drikke')
   await expectSound(page)

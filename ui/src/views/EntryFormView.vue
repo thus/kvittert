@@ -66,6 +66,11 @@ const {
     return lines.find((each) => each.id === lineId && !each.entry && !each.skipped) ?? null
   },
 )
+/** Those there are, for what is usual: the form does without if they do not come. */
+const { data: entries, error: entriesError } = useLoad(
+  () => null,
+  () => api.get<Entry[]>(`${path}/entries`),
+)
 const failed = computed(() => booksError.value ?? wrongError.value ?? lineError.value)
 /** Neither a reversal, a payment, what is reversed nor what is of a closed year is corrected. */
 const correctable = computed(
@@ -76,7 +81,11 @@ const correctable = computed(
       !(books.value && wrong.value.day < books.value.open)),
 )
 const ready = computed(
-  () => books.value !== undefined && wrong.value !== undefined && line.value !== undefined,
+  () =>
+    books.value !== undefined &&
+    wrong.value !== undefined &&
+    line.value !== undefined &&
+    (entries.value !== undefined || entriesError.value !== undefined),
 )
 followFocus(() => ready.value || !treasurer)
 
@@ -103,6 +112,8 @@ interface Draft {
   /** Of a transfer. */
   to: string
   arrived: string
+  /** Whether there is no receipt, and why. */
+  lacks: boolean
   noReceipt: string
   parts: Part[]
   receipts: Receipt[]
@@ -118,31 +129,53 @@ const written = ({ parts, ...rest }: Draft) =>
     parts.map(({ amount, category, activity }) => [amount, category, activity]),
   ])
 
+const byLatest = computed(() => [...(entries.value ?? [])].sort((a, b) => b.number - a.number))
+/** The accounts that one of `kind` was of the last time, if money can still be there. */
+function usual(kind: NewKind): { account: string; to: string } {
+  const open = (books.value ? moneyIn(books.value) : []).filter(({ closed }) => !closed)
+  const only = open.length === 1 ? (open[0]?.id ?? '') : ''
+  // What is bought is paid from the same, whoever paid first.
+  const alike = ['outlay', 'expense'].includes(kind) ? ['outlay', 'expense'] : [kind]
+  const last = byLatest.value.find((each) => alike.includes(each.kind) && !each.reversedBy)
+  const still = (id: string | null | undefined) =>
+    open.some((each) => each.id === id) ? (id ?? '') : ''
+  return {
+    account: still(last?.payFrom ?? last?.account) || only,
+    to: kind === 'transfer' ? still(last?.to) : '',
+  }
+}
+/** Who outlays, purchases or income were of before, the latest first. */
+const parties = computed(() => [
+  ...new Set(
+    byLatest.value.flatMap(({ kind, party }) =>
+      kind === draft.value?.kind && party ? [party] : [],
+    ),
+  ),
+])
+
 watch(
   ready,
   () => {
     if (!books.value || draft.value) return
     const from = wrong.value
     const bank = line.value
-    const open = moneyIn(books.value).filter(({ closed }) => !closed)
     const kinds = kindsFor(bank)
     const other = bank ? otherAccount(books.value, bank)?.id : undefined
     const kind = NEW_KINDS.find(
       (each) => each === (from?.kind ?? (other ? 'transfer' : asked('kind'))),
     )
     const amount = bank ? writeAmount(Math.abs(bank.amount)) : ''
+    const begins = kind && kinds.includes(kind) ? kind : (kinds[0] ?? 'expense')
+    const before = from || bank ? undefined : usual(begins)
     draft.value = {
-      kind: kind && kinds.includes(kind) ? kind : (kinds[0] ?? 'expense'),
+      kind: begins,
       day: from?.day ?? (bank ? openDay(books.value, bank.day) : books.value.today),
       description: from?.description ?? bank?.description.slice(0, 200) ?? '',
       party: from?.party ?? '',
-      account:
-        from?.payFrom ??
-        from?.account ??
-        bank?.account ??
-        (open.length === 1 ? (open[0]?.id ?? '') : ''),
-      to: from?.to ?? '',
+      account: from?.payFrom ?? from?.account ?? bank?.account ?? before?.account ?? '',
+      to: from?.to ?? before?.to ?? '',
       arrived: from?.to ? writeAmount(Math.abs(from.total)) : '',
+      lacks: !!from?.noReceipt,
       noReceipt: from?.noReceipt ?? '',
       parts: from
         ? from.lines.map(({ category, activity, amount }) => ({
@@ -214,6 +247,11 @@ function choose(kind: NewKind) {
   now.kind = kind
   if (kind === 'transfer') toTransfer(now)
   else if (before === 'transfer') fromTransfer(now)
+  // Unless one has chosen another.
+  if (!line.value && !wrong.value && ['', usual(before).account].includes(now.account)) {
+    now.account = usual(kind).account
+    if (kind === 'transfer' && !now.to) now.to = usual(kind).to
+  }
   for (const each of now.parts) {
     if (!categories.value.some(({ id }) => id === each.category)) each.category = ''
   }
@@ -252,8 +290,9 @@ const wrongs = computed<Partial<Record<string, string>>>(() => {
     else if (now.to === now.account) found.to = texts.sameAccount
     if (!parseAmount(now.arrived)) found.arrived = texts.amount
   }
-  if (buys.value && now.receipts.length === 0 && !now.noReceipt.trim()) {
-    found.noReceipt = texts.noReceipt
+  if (buys.value && now.receipts.length === 0) {
+    if (!now.lacks) found.receipt = texts.receipt
+    else if (!now.noReceipt.trim()) found.noReceipt = texts.noReceipt
   }
   return found
 })
@@ -306,7 +345,7 @@ async function save() {
       day: now.day,
       description: now.description.trim() || transferText(now),
       party: transfers.value ? null : now.party,
-      noReceipt: now.noReceipt,
+      noReceipt: now.lacks ? now.noReceipt : '',
       account: now.account,
       to: transfers.value ? now.to : null,
       amount: transfers.value ? parseAmount(now.arrived) : null,
@@ -411,20 +450,30 @@ watchEffect(() => {
         <p :id="`${id}-kind`" class="hint">{{ t.entry.kindHints[draft.kind] }}</p>
       </div>
 
-      <ReceiptField ref="receiptField" v-model="draft.receipts" />
-      <div v-if="buys && draft.receipts.length === 0" class="field">
-        <label :for="`${id}-noReceipt`">{{ t.entry.noReceipt }}</label>
-        <p :id="`${id}-noReceipt-hint`" class="hint">{{ t.entry.noReceiptHint }}</p>
-        <input
-          v-model="draft.noReceipt"
-          type="text"
-          autocomplete="off"
-          maxlength="200"
-          v-bind="checked('noReceipt', `${id}-noReceipt-hint`)"
-        />
-        <p v-if="wrongs.noReceipt" :id="`${id}-noReceipt-error`" class="field-error small">
-          {{ wrongs.noReceipt }}
-        </p>
+      <div class="receipts">
+        <ReceiptField ref="receiptField" v-model="draft.receipts" :brief="transfers" />
+        <template v-if="buys && draft.receipts.length === 0">
+          <label class="check lacks">
+            <input v-model="draft.lacks" type="checkbox" v-bind="checked('receipt')" />
+            {{ t.entry.lacksReceipt }}
+          </label>
+          <p v-if="wrongs.receipt" :id="`${id}-receipt-error`" class="field-error small">
+            {{ wrongs.receipt }}
+          </p>
+          <div v-if="draft.lacks" class="field">
+            <label :for="`${id}-noReceipt`">{{ t.entry.noReceipt }}</label>
+            <input
+              v-model="draft.noReceipt"
+              type="text"
+              autocomplete="off"
+              maxlength="200"
+              v-bind="checked('noReceipt')"
+            />
+            <p v-if="wrongs.noReceipt" :id="`${id}-noReceipt-error`" class="field-error small">
+              {{ wrongs.noReceipt }}
+            </p>
+          </div>
+        </template>
       </div>
 
       <div class="pair">
@@ -523,8 +572,12 @@ watchEffect(() => {
             type="text"
             autocomplete="off"
             maxlength="100"
+            :list="`${id}-parties`"
             v-bind="checked('party')"
           />
+          <datalist :id="`${id}-parties`">
+            <option v-for="party in parties" :key="party" :value="party" />
+          </datalist>
           <p v-if="wrongs.party" :id="`${id}-party-error`" class="field-error small">
             {{ wrongs.party }}
           </p>
@@ -629,6 +682,15 @@ watchEffect(() => {
   display: grid;
   gap: 8px;
   justify-items: start;
+}
+
+.receipts {
+  display: grid;
+  gap: 12px;
+}
+
+.lacks {
+  justify-self: start;
 }
 
 .pair,

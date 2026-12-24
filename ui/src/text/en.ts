@@ -6,6 +6,7 @@ export const en: Text = {
   app: 'Accounts',
   skip: 'Skip to the content',
   menu: 'Main menu',
+  more: 'Menu',
   signOut: 'Sign out',
   signOutFailed: 'You were not signed out. Try again.',
   signedOut: {
@@ -215,8 +216,9 @@ export const en: Text = {
     uploading: (name) => `Uploading ${name}`,
     notUploaded: (name, why) => `${name}: ${why}`,
     removeReceipt: (name) => `Remove ${name}`,
+    lacksReceipt: 'I have no receipt',
     noReceipt: 'Why is there no receipt?',
-    noReceiptHint: 'Needed only when you add no receipt.',
+    withoutReceipt: (why) => `Missing: ${why}`,
     amount: 'Amount',
     day: 'Date',
     dayHints: {
@@ -293,7 +295,8 @@ export const en: Text = {
       sameAccount: 'Choose another account than the money came from.',
       party: 'Write who paid.',
       category: 'Choose a category.',
-      noReceipt: 'Add a receipt, or write why there is none.',
+      receipt: 'Add a receipt, or tick that you have none.',
+      noReceipt: 'Write why there is no receipt.',
       reason: 'Write why.',
     },
   },
@@ -344,6 +347,12 @@ export const en: Text = {
     paid: (ids) => `The payment of ${ids} is recorded.`,
     confirm: 'Right',
     confirmWho: (what) => `Right: ${what}`,
+    confirmAll: (count) => `Confirm all suggestions (${String(count)})`,
+    confirmAllTitle: (count) => `Are all ${String(count)} right?`,
+    confirmAllText: 'Look over the suggestions. If one is wrong, cancel and do it by itself.',
+    allConfirmed: (count) => `${String(count)} transactions are now recorded.`,
+    someConfirmed: (count, all) =>
+      `${String(count)} of ${String(all)} are now recorded. Look over the rest.`,
     record: 'Record',
     recordWho: (what) => `Record ${what}`,
     skip: 'Set aside',
@@ -419,6 +428,20 @@ export const en: Text = {
     restHint: (day) =>
       `See whether the opening balance under Setup is right, and whether all transactions from ${day} are uploaded.`,
   },
+  begin: {
+    title: 'Get started',
+    done: 'Done',
+    accounts: 'Add the accounts',
+    accountsHint: 'With the balance on the day the accounts begin.',
+    categories: 'Add the categories',
+    categoriesHint: 'The usual ones can be added at once.',
+    activities: 'Make activities',
+    activitiesHint: 'Optional. To see what the summer party costs, for example.',
+    bank: 'Upload the first file from the bank',
+    bankHint: 'Or record the first entry yourself.',
+  },
+  soFar: (year) => `${year} so far`,
+  toReport: 'See the yearly accounts',
   toDo: {
     title: 'To do',
     unpaid: (count) =>

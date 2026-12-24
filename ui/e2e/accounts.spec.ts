@@ -99,7 +99,11 @@ test('records an expense with its receipt, split in two', async ({ page }) => {
   await expect(page.getByRole('heading', { level: 1, name: 'Nytt bilag' })).toBeVisible()
   await expectSound(page)
   await page.getByRole('button', { name: 'Før bilaget' }).click()
-  await expect(page.getByLabel('Hvorfor mangler kvitteringen?')).toBeFocused()
+  await expect(page.getByLabel('Har ikke kvittering')).toBeFocused()
+  await page.getByLabel('Har ikke kvittering').check()
+  await expect(page.getByLabel('Hvorfor mangler kvitteringen?')).toHaveAccessibleDescription(
+    /^Skriv/,
+  )
   await expect(page.getByLabel('Beløp')).toHaveAccessibleDescription(/249,50/)
   await expectSound(page)
 
@@ -111,7 +115,7 @@ test('records an expense with its receipt, split in two', async ({ page }) => {
   await expect(page.getByRole('link', { name: 'pølser.png' })).toBeVisible()
   await expect(page.getByText('side.html: Filen er verken PDF')).toBeVisible()
   // With a receipt, nobody asks why there is none.
-  await expect(page.getByLabel('Hvorfor mangler kvitteringen?')).toHaveCount(0)
+  await expect(page.getByLabel('Har ikke kvittering')).toHaveCount(0)
 
   await page.getByLabel('Dato').fill('2026-07-31')
   await expect(page.getByLabel('Dato')).toHaveAccessibleDescription(/fra 1\. aug\. 2026/)
@@ -225,14 +229,14 @@ test('corrects it, and reverses what corrected it', async ({ page }) => {
   await expectSound(page)
 
   await page.goBack()
-  await page.getByRole('button', { name: 'Før tilbake' }).click()
+  await page.getByRole('button', { name: 'Null ut bilaget' }).click()
   const dialog = page.getByRole('dialog')
-  await dialog.getByRole('button', { name: 'Før tilbake' }).click()
+  await dialog.getByRole('button', { name: 'Null ut bilaget' }).click()
   await expect(dialog.getByLabel('Hvorfor?')).toHaveAccessibleDescription('Skriv hvorfor.')
   await dialog.getByLabel('Hvorfor?').fill('Ført to ganger')
   await expectSound(page)
-  await dialog.getByRole('button', { name: 'Før tilbake' }).click()
-  await expect(page.getByText('Tilbakeført', { exact: true })).toBeVisible()
+  await dialog.getByRole('button', { name: 'Null ut bilaget' }).click()
+  await expect(page.getByText('Nullet ut', { exact: true })).toBeVisible()
   await page.goto('/')
   await expect(balance(page)).toContainText(/1\s000,50 kr/)
 })
@@ -345,6 +349,7 @@ test('saves a whole year, with its receipts, as one file', async ({ page }) => {
 test('does not take what was changed for what was recorded', async ({ page }) => {
   await page.goto('/entries/new?kind=expense')
   const name = `Kaffe ${run}`
+  await page.getByLabel('Har ikke kvittering').check()
   await page.getByLabel('Hvorfor mangler kvitteringen?').fill('Borte')
   await pick(page.getByLabel('Fra konto'), bank)
   await page.getByLabel('Hva var det?').fill(name)
@@ -451,7 +456,7 @@ test('shows the accounts to who may only look', async ({ page, browser }) => {
   await erin.goto(`/entries?year=all&q=${run}`)
   await erin.getByRole('link', { name: `Kiosk ${run}` }).click()
   await expect(erin.getByRole('heading', { level: 1, name: `Kiosk ${run}` })).toBeVisible()
-  await expect(erin.getByRole('button', { name: 'Før tilbake' })).toHaveCount(0)
+  await expect(erin.getByRole('button', { name: 'Null ut bilaget' })).toHaveCount(0)
   for (const path of ['/settings', '/entries/new']) {
     await erin.goto(path)
     await expect(erin.getByRole('heading', { name: 'Finnes ikke' })).toBeVisible()

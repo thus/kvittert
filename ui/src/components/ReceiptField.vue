@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, useId, useTemplateRef } from 'vue'
+import { computed, onMounted, onUnmounted, ref, useId, useTemplateRef } from 'vue'
 
 import { api, ApiError } from '../api'
 import { usePath, type Receipt } from '../books'
@@ -8,7 +8,11 @@ import { errorText, t } from '../text'
 import ReceiptList from './ReceiptList.vue'
 
 /** Files chosen, photographed, dropped anywhere on the page or pasted, which are uploaded at once. */
-const { label = '' } = defineProps<{ label?: string }>()
+const { label = '', brief } = defineProps<{
+  label?: string
+  /** Where there seldom is any: only a button until there is. */
+  brief?: boolean
+}>()
 const receipts = defineModel<Receipt[]>({ required: true })
 const id = useId()
 const path = usePath()
@@ -83,6 +87,14 @@ onUnmounted(() => {
   window.removeEventListener('drop', drop)
 })
 
+const small = computed(
+  () =>
+    brief &&
+    receipts.value.length === 0 &&
+    waiting.value.length === 0 &&
+    failures.value.length === 0,
+)
+
 /** Whether some are under way. */
 const uploading = () => waiting.value.length > 0
 /** Waits for those under way, also those added meanwhile. Whether they all came. */
@@ -95,9 +107,11 @@ defineExpose({ settled, uploading })
 </script>
 
 <template>
-  <div class="receipts" role="group" :aria-labelledby="`${id}-label`">
-    <p :id="`${id}-label`" class="label">{{ label || t.entry.receipts }}</p>
-    <p :id="`${id}-hint`" class="hint">{{ t.entry.receiptsHint }}</p>
+  <div class="receipts" :class="{ brief: small }" role="group" :aria-labelledby="`${id}-label`">
+    <p :id="`${id}-label`" class="label" :class="{ 'sr-only': small }">
+      {{ label || t.entry.receipts }}
+    </p>
+    <p :id="`${id}-hint`" class="hint" :class="{ 'sr-only': small }">{{ t.entry.receiptsHint }}</p>
     <ReceiptList v-if="receipts.length > 0" :receipts="receipts" removable @remove="remove" />
     <p v-for="(failure, index) in failures" :key="index" class="field-error small" role="alert">
       {{ failure() }}
@@ -111,10 +125,11 @@ defineExpose({ settled, uploading })
         ref="button"
         type="button"
         class="btn"
+        :class="{ small }"
         :aria-describedby="`${id}-hint`"
         @click="input?.click()"
       >
-        {{ t.entry.addReceipts }}
+        {{ small ? t.entry.moreReceipts : t.entry.addReceipts }}
       </button>
     </div>
   </div>
@@ -127,6 +142,12 @@ defineExpose({ settled, uploading })
   padding: 16px;
   border: 1px dashed var(--line-strong);
   border-radius: var(--radius);
+}
+
+.receipts.brief {
+  position: relative;
+  padding: 0;
+  border: 0;
 }
 
 .label + .hint {

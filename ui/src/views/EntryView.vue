@@ -158,7 +158,8 @@ async function reversed() {
   <main v-else-if="books && entry" id="main" ref="main" class="page narrow stack" tabindex="-1">
     <div>
       <p class="quiet">
-        {{ name }} · {{ t.entry.kinds[entry.kind] }}
+        <RouterLink to="/entries">{{ t.entries }}</RouterLink> · {{ name }} ·
+        {{ t.entry.kinds[entry.kind] }}
         <span
           v-if="stateOf(entry) && stateOf(entry) !== t.entry.kinds[entry.kind]"
           class="tag"
@@ -294,7 +295,9 @@ async function reversed() {
     >
       <h2 :id="`${id}-receipts`">{{ t.entry.receipts }}</h2>
       <ReceiptList v-if="entry.receipts.length > 0" :receipts="entry.receipts" />
-      <p v-else class="quiet">{{ entry.noReceipt ?? t.entry.noReceipts }}</p>
+      <p v-else class="quiet">
+        {{ entry.noReceipt ? t.entry.withoutReceipt(entry.noReceipt) : t.entry.noReceipts }}
+      </p>
       <template v-if="treasurer && stands">
         <p v-if="addError" class="notice bad" role="alert">{{ errorText(addError) }}</p>
         <ReceiptField ref="field" v-model="chosen" :label="t.entry.moreReceipts" />
