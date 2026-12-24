@@ -5,29 +5,26 @@
 //   E2E_UID=$(id -u) E2E_GID=$(id -g) docker compose -f compose.test.yaml \
 //     run --rm --no-deps e2e node scripts/icons.ts
 //
-// It is a column of amounts, with the double line in yellow that accounts are
-// summed up with, in the colours of arkitektur's.
+// It is a receipt, torn off at the foot, and a coin. The green sets it apart from
+// the blue of Årshjul's at a glance; the yellow is the same.
 import { writeFileSync } from 'node:fs'
 
 import { chromium } from '@playwright/test'
 
-/** The amounts, by how far each reaches from the right. */
-const AMOUNTS = [
-  { top: 6.5, width: 9 },
-  { top: 12, width: 14 },
-]
+const GREEN = '#17694a'
 
-const bar = (x: number, y: number, width: number, height: number, colour: string) =>
-  `<rect x="${String(x)}" y="${String(y)}" width="${String(width)}" height="${String(height)}" rx="1" fill="${colour}"/>`
+/** From the upper left corner down the right side, and back along the torn foot. */
+const RECEIPT =
+  'M5.5 7A1.5 1.5 0 0 1 7 5.5H19A1.5 1.5 0 0 1 20.5 7V26.5' + 'l-1.875-2-1.875 2'.repeat(4) + 'z'
 
 function logo(corner: number): string {
-  const [left, right] = [7, 25]
   return [
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">',
-    `<rect width="32" height="32" rx="${String(corner)}" fill="#1d4e9e"/>`,
-    ...AMOUNTS.map(({ top, width }) => bar(right - width, top, width, 3, '#fff')),
-    bar(left, 18.5, right - left, 2.5, '#f5b83d'),
-    bar(left, 23, right - left, 2.5, '#f5b83d'),
+    `<rect width="32" height="32" rx="${String(corner)}" fill="${GREEN}"/>`,
+    `<path fill="#fff" d="${RECEIPT}"/>`,
+    `<path stroke="${GREEN}" stroke-width="2.25" stroke-linecap="round" d="M9.5 10.5h7M9.5 15h3.5"/>`,
+    // Its edge keeps the coin apart from the receipt, and covers the end of the foot.
+    `<circle cx="20.5" cy="20.5" r="6.75" fill="#f5b83d" stroke="${GREEN}" stroke-width="1.5"/>`,
     '</svg>',
   ].join('')
 }
