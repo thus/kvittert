@@ -100,6 +100,10 @@ wrong one is reversed and the right one recorded, together, and the receipts are
 undo it only, with a reason. A reversal is an entry with an ID of its own, on the same day as what it undoes, so
 that nothing is left of it in any year or activity. Receipts can be added to an entry later, but not removed.
 
+A category or an activity can be made where it is chosen, on an entry and in a budget, without leaving what is
+written. It is there from then on, also if the entry is not recorded. Accounts are made in the settings only, as
+they need the right opening balance.
+
 Accounts, categories and activities are closed rather than deleted, but for those that nothing is of: no entry,
 also not one that is reversed, and no file from the bank. An opening balance can be corrected until a year is
 closed, which is logged.

@@ -1,6 +1,6 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 
-import { banner, expectSound, fillSignIn } from './pages.ts'
+import { banner, expectSound, fillSignIn, pick, PNG } from './pages.ts'
 
 // Of organizations of Tone's own, from nothing.
 test.use({ storageState: { cookies: [], origins: [] } })
@@ -261,4 +261,152 @@ test('keeps why there is no receipt as an entry is corrected', async ({ page }) 
   await page.goto(`/${id}/entries/${entry}/correct`)
   await expect(page.getByLabel('Har ikke kvittering')).toBeChecked()
   await expect(page.getByLabel('Hvorfor mangler kvitteringen?')).toHaveValue('Borte')
+})
+
+test('makes a category and an activity where they are chosen', async ({ page }) => {
+  const { id, make } = await withNew(page)
+  await make('accounts', { number: 1920, kind: 'bank', name: 'Drift', opening: 0 })
+  await make('categories', { number: 4010, kind: 'expense', name: 'Mat' })
+  const dialog = page.getByRole('dialog')
+  const category = page.getByLabel('Kategori', { exact: true })
+  const activity = page.getByLabel('Aktivitet', { exact: true })
+  const chosen = (field: Locator) => field.locator('option:checked')
+
+  await page.goto(`/${id}/entries/new?kind=outlay`)
+  await page.getByLabel('Hva var det?').fill('Ballonger')
+  await page.getByLabel('Beløp').fill('120')
+  await pick(category, 'Mat')
+  await category.selectOption({ label: '+ Ny utgiftskategori' })
+  await expect(dialog.getByRole('heading')).toHaveText('Ny utgiftskategori')
+  await expect(dialog.getByLabel('Nummer')).toHaveValue('4020')
+  await expectSound(page)
+  // Nothing is changed by changing one's mind.
+  await dialog.getByRole('button', { name: 'Avbryt' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(category).toBeFocused()
+  await expect(chosen(category)).toHaveText('4010 Mat')
+
+  await category.selectOption({ label: '+ Ny utgiftskategori' })
+  await dialog.getByLabel('Navn').fill('Mat')
+  await dialog.getByLabel('Navn').press('Enter')
+  await expect(dialog.getByLabel('Navn')).toHaveAttribute('aria-invalid', 'true')
+  await dialog.getByLabel('Navn').fill('Pynt')
+  // It is chosen also if the accounts do not come again.
+  await page.route('**/books', (route) => route.abort())
+  await dialog.getByLabel('Navn').press('Enter')
+  await expect(dialog).toHaveCount(0)
+  await expect(chosen(category)).toHaveText('4020 Pynt')
+  await expect(category).toBeFocused()
+  await page.unroute('**/books')
+
+  // The entry around is not sent with it, and has what was written.
+  await expect(page.getByRole('main').locator('[aria-invalid="true"]')).toHaveCount(0)
+  await activity.selectOption({ label: '+ Ny aktivitet' })
+  await dialog.getByLabel('Navn').fill('Karneval')
+  await dialog.getByRole('button', { name: 'Lagre' }).click()
+  await expect(chosen(activity)).toHaveText('Karneval')
+  await expect(chosen(category)).toHaveText('4020 Pynt')
+  await expect(page.getByLabel('Hva var det?')).toHaveValue('Ballonger')
+  await expectSound(page)
+
+  await page.getByLabel('Hvem la ut?').fill('Marte Lunde')
+  await page.getByLabel('Har ikke kvittering').check()
+  await page.getByLabel('Hvorfor mangler kvitteringen?').fill('Borte')
+  await page.getByRole('button', { name: 'Før bilaget' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Ballonger' })).toBeVisible()
+  await expect(page.getByRole('main').getByText('Karneval').first()).toBeVisible()
+  await expect(page.getByRole('main').getByText('4020 Pynt').first()).toBeVisible()
+})
+
+test('makes a category and an activity while planning a year', async ({ page }) => {
+  const { id, make } = await withNew(page)
+  await make('categories', { number: 4010, kind: 'expense', name: 'Mat' })
+  const dialog = page.getByRole('dialog')
+
+  await page.goto(`/${id}/reports/budget/edit?year=2026`)
+  await page.getByLabel('Budsjetter en aktivitet').selectOption({ label: '+ Ny aktivitet' })
+  await dialog.getByLabel('Navn').fill('Karneval')
+  await dialog.getByRole('button', { name: 'Lagre' }).click()
+  // It is added at once, and one goes on with its first category.
+  const party = page.getByRole('group', { name: 'Karneval' })
+  const category = party.getByLabel('Kategori')
+  await expect(category).toBeFocused()
+  await category.selectOption({ label: '+ Ny inntektskategori' })
+  await dialog.getByLabel('Navn').fill('Billetter')
+  await dialog.getByRole('button', { name: 'Lagre' }).click()
+  await expect(category.locator('option:checked')).toHaveText('3010 Billetter')
+  await party.getByLabel('Beløp').fill('1500')
+  await expectSound(page)
+  await page.getByRole('button', { name: 'Lagre' }).click()
+  await expect(page.getByRole('row', { name: /Billetter/ }).first()).toContainText('1 500,00')
+})
+
+test('makes what is chosen only when asked to, and records nothing meanwhile', async ({ page }) => {
+  const { id, make } = await withNew(page)
+  await make('accounts', { number: 1920, kind: 'bank', name: 'Drift', opening: 0 })
+  const dialog = page.getByRole('dialog')
+  const categories = page.getByLabel('Kategori', { exact: true })
+  const chosen = (field: Locator) => field.locator('option:checked')
+
+  // Also the first category can be made in a budget, of either kind by the keys.
+  await page.goto(`/${id}/reports/budget/edit?year=2026`)
+  await page.getByRole('button', { name: 'Legg til kategori' }).click()
+  await expect(categories).toBeFocused()
+  await categories.press('ArrowDown')
+  await expect(chosen(categories)).toHaveText('+ Ny inntektskategori')
+  await categories.press('ArrowDown')
+  await expect(chosen(categories)).toHaveText('+ Ny utgiftskategori')
+  await expect(dialog).toHaveCount(0)
+  await categories.press('Enter')
+  await dialog.getByLabel('Navn').fill('Mat')
+  await dialog.getByLabel('Navn').press('Enter')
+  await expect(chosen(categories)).toHaveText('4010 Mat')
+  await categories.press('ArrowDown')
+  await categories.blur()
+  await expect(chosen(categories)).toHaveText('4010 Mat')
+
+  await page.goto(`/${id}/entries/new?kind=expense`)
+  await page.getByLabel('Hva var det?').fill('Ballonger')
+  await page.getByLabel('Beløp').fill('120')
+  await pick(categories, 'Mat')
+  await page.getByRole('button', { name: 'Del på flere' }).click()
+  await page.getByLabel('Beløp').last().fill('30')
+
+  // Made, though the answer never came: it is there to choose, and nothing else is changed.
+  await page.route('**/categories', async (route) => {
+    await route.fetch()
+    await route.abort()
+  })
+  await categories.last().selectOption({ label: '+ Ny utgiftskategori' })
+  await dialog.getByLabel('Navn').fill('Leie')
+  await dialog.getByLabel('Navn').press('Enter')
+  await expect(dialog.getByRole('alert')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await page.unroute('**/categories')
+  await expect(chosen(categories.last())).toHaveText('Velg')
+  await expect(categories.last().locator('option', { hasText: 'Leie' })).toHaveCount(1)
+  await expect(chosen(categories.first())).toHaveText('4010 Mat')
+  await pick(categories.last(), 'Leie')
+
+  // One saves, and makes a category while the receipt is on its way.
+  let arrive = () => {}
+  const arrived = new Promise<void>((resolve) => (arrive = resolve))
+  await page.route('**/receipts*', async (route) => {
+    await arrived
+    await route.continue()
+  })
+  await page
+    .locator('input[type="file"]')
+    .setInputFiles({ name: 'kvittering.png', mimeType: 'image/png', buffer: PNG })
+  await page.getByRole('button', { name: 'Før bilaget' }).click()
+  await categories.last().selectOption({ label: '+ Ny utgiftskategori' })
+  const uploaded = page.waitForResponse('**/receipts*')
+  arrive()
+  expect((await uploaded).ok()).toBe(true)
+  await dialog.getByLabel('Navn').fill('Pynt')
+  await dialog.getByLabel('Navn').press('Enter')
+  await expect(page.getByRole('heading', { level: 1, name: 'Ballonger' })).toBeVisible()
+  await expect(page.getByRole('main').getByText(/Pynt/).first()).toBeVisible()
+  await expect(page.getByRole('main').getByText(/Leie/)).toHaveCount(0)
 })

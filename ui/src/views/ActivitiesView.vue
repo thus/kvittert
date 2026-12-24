@@ -2,9 +2,9 @@
 import { computed, ref, watch, watchEffect } from 'vue'
 
 import { api } from '../api'
-import { loadBooks, usePath, yearOf, type Activity, years } from '../books'
+import { loadBooks, usePath, yearOf, type Activity, years, type Item } from '../books'
 import ResultFigures from '../components/ResultFigures.vue'
-import ItemDialog, { type Item } from '../components/ItemDialog.vue'
+import ItemDialog from '../components/ItemDialog.vue'
 import LoadFailed from '../components/LoadFailed.vue'
 import YearField from '../components/YearField.vue'
 import { followFocus } from '../focus'

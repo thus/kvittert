@@ -616,6 +616,7 @@ export const nb = {
     expense: 'Utgifter',
     noCategories: 'Ingen kategorier ennå.',
     newCategory: { income: 'Ny inntektskategori', expense: 'Ny utgiftskategori' },
+    newCategoryHint: 'Gjelder det bare ett arrangement? Lag en aktivitet i stedet.',
     common: 'Legg til vanlige kategorier',
     commonCategories: {
       income: [

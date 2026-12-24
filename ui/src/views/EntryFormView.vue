@@ -18,6 +18,7 @@ import {
 } from '../books'
 import LoadFailed from '../components/LoadFailed.vue'
 import ReceiptField from '../components/ReceiptField.vue'
+import SelectOrNew from '../components/SelectOrNew.vue'
 import { followFocus } from '../focus'
 import { otherAccount, type BankLine } from '../matching'
 import { formatAmount, parseAmount, writeAmount } from '../money'
@@ -206,14 +207,16 @@ const accounts = computed(() => {
 })
 const activities = computed(() =>
   (books.value?.activities ?? []).filter(
-    ({ id, closed }) => !closed || wrong.value?.lines.some(({ activity }) => activity === id),
+    ({ id, closed }) => !closed || draft.value?.parts.some(({ activity }) => activity === id),
   ),
 )
+/** What kind of category it is of. */
+const direction = computed(() => (draft.value?.kind === 'income' ? 'income' : 'expense'))
 const categories = computed(() =>
   (books.value?.categories ?? []).filter(
     (each) =>
-      each.kind === (draft.value?.kind === 'income' ? 'income' : 'expense') &&
-      (!each.closed || wrong.value?.lines.some(({ category }) => category === each.id)),
+      each.kind === direction.value &&
+      (!each.closed || draft.value?.parts.some(({ category }) => category === each.id)),
   ),
 )
 const sumOf = (parts: Part[]) =>
@@ -370,6 +373,7 @@ async function save() {
     outcome.complete = true
   })
   if (outcome.complete) {
+    await answered()
     // Back to the rest of those from the bank.
     await router.replace(line.value ? '/bank' : `/entries/${made}`)
     return
@@ -615,12 +619,16 @@ watchEffect(() => {
             </div>
             <div class="field">
               <label :for="`${id}-category-${each.key}`">{{ t.entry.category }}</label>
-              <select v-model="each.category" v-bind="checked(`category-${each.key}`)">
+              <SelectOrNew
+                v-model="each.category"
+                :kinds="[{ of: 'categories', kind: direction }]"
+                v-bind="checked(`category-${each.key}`)"
+              >
                 <option value="" disabled>{{ t.entry.choose }}</option>
                 <option v-for="category in categories" :key="category.id" :value="category.id">
                   {{ numbered(category) }}
                 </option>
-              </select>
+              </SelectOrNew>
               <p
                 v-if="wrongs[`category-${each.key}`]"
                 :id="`${id}-category-${each.key}-error`"
@@ -631,12 +639,16 @@ watchEffect(() => {
             </div>
             <div class="field">
               <label :for="`${id}-activity-${each.key}`">{{ t.entry.activity }}</label>
-              <select :id="`${id}-activity-${each.key}`" v-model="each.activity">
+              <SelectOrNew
+                :id="`${id}-activity-${each.key}`"
+                v-model="each.activity"
+                :kinds="[{ of: 'activities' }]"
+              >
                 <option value="">{{ t.entry.noActivity }}</option>
                 <option v-for="activity in activities" :key="activity.id" :value="activity.id">
                   {{ activity.name }}{{ activity.day ? ` (${formatDay(activity.day)})` : '' }}
                 </option>
-              </select>
+              </SelectOrNew>
             </div>
           </div>
           <div v-if="draft.parts.length > fewest" class="remove">

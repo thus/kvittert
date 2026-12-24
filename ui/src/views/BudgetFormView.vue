@@ -17,6 +17,7 @@ import {
   type Planned,
 } from '../budget'
 import LoadFailed from '../components/LoadFailed.vue'
+import SelectOrNew from '../components/SelectOrNew.vue'
 import { followFocus } from '../focus'
 import { formatAmount } from '../money'
 import type { Report } from '../reports'
@@ -155,9 +156,7 @@ async function removeRow(group: Group, key: number) {
   const gone = group.rows.length === 0 && group.activity !== ''
   if (gone) groups.value = groups.value?.filter((each) => each !== group)
   await nextTick()
-  const next = gone ? document.getElementById(`${id}-activity`) : null
-  // Without others to choose, what is for none is always there.
-  ;(next ?? document.getElementById(`${id}-add-${gone ? '' : group.activity}`))?.focus()
+  document.getElementById(gone ? `${id}-activity` : `${id}-add-${group.activity}`)?.focus()
 }
 
 const tried = ref(false)
@@ -184,6 +183,7 @@ async function save() {
     outcome.complete = true
   })
   if (outcome.complete) {
+    await answered()
     await router.replace(`/reports/budget?year=${String(planning.value)}`)
     return
   }
@@ -215,7 +215,7 @@ useUnsaved({
     <p v-if="books.categories.length === 0" class="notice">
       {{ t.budget.noCategories }} <RouterLink to="/settings">{{ t.toSettings }}</RouterLink>
     </p>
-    <form v-else ref="form" class="stack" novalidate @submit.prevent="save">
+    <form ref="form" class="stack" novalidate @submit.prevent="save">
       <p v-if="error" class="notice bad" role="alert">
         {{ errorText(error) }}
         <a
@@ -254,9 +254,10 @@ useUnsaved({
         <div v-for="row in group.rows" :key="row.key" class="line">
           <div class="field">
             <label :for="`${id}-category-${row.key}`" class="heading">{{ t.list.category }}</label>
-            <select
+            <SelectOrNew
               :id="`${id}-category-${row.key}`"
               v-model="row.category"
+              :kinds="KINDS.map((kind) => ({ of: 'categories', kind }))"
               :aria-invalid="['category', 'twice'].includes(faultOf(row.key) ?? '')"
               :aria-describedby="faultOf(row.key) ? `${id}-${row.key}-error` : undefined"
             >
@@ -270,7 +271,7 @@ useUnsaved({
                   {{ numbered(category) }}
                 </option>
               </optgroup>
-            </select>
+            </SelectOrNew>
           </div>
           <div class="field">
             <label :for="`${id}-amount-${row.key}`" class="heading">{{ t.list.amount }}</label>
@@ -325,15 +326,20 @@ useUnsaved({
         </button>
       </fieldset>
 
-      <div v-if="otherActivities.length > 0" class="field activity">
+      <div class="field activity">
         <label :for="`${id}-activity`">{{ t.budget.addActivity }}</label>
         <div class="row">
-          <select :id="`${id}-activity`" v-model="chosen">
+          <SelectOrNew
+            :id="`${id}-activity`"
+            v-model="chosen"
+            :kinds="[{ of: 'activities' }]"
+            @made="addActivity"
+          >
             <option value="">{{ t.entry.choose }}</option>
             <option v-for="activity in otherActivities" :key="activity.id" :value="activity.id">
               {{ named(activity) }}
             </option>
-          </select>
+          </SelectOrNew>
           <button type="button" class="btn" :disabled="!chosen" @click="addActivity">
             {{ t.budget.add }}
           </button>
@@ -406,7 +412,7 @@ h2 {
   border-top: 2px solid var(--ink);
 }
 
-.activity select {
+.activity :deep(select) {
   flex: 1;
   width: auto;
   min-width: 0;

@@ -3,8 +3,16 @@ import { computed, nextTick, ref, useId, useTemplateRef, watch, watchEffect } fr
 
 import { api } from '../api'
 import { writeBankNumber } from '../bankFile'
-import { freeNumber, loadBooks, moneyIn, numbered, usePath, type Direction } from '../books'
-import ItemDialog, { type Item } from '../components/ItemDialog.vue'
+import {
+  freeNumber,
+  loadBooks,
+  moneyIn,
+  numbered,
+  usePath,
+  type Direction,
+  type Item,
+} from '../books'
+import ItemDialog from '../components/ItemDialog.vue'
 import LoadFailed from '../components/LoadFailed.vue'
 import { followFocus } from '../focus'
 import { formatAmount } from '../money'

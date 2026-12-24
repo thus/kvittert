@@ -24,12 +24,18 @@ export const anyUnsaved = (): boolean => unsaved().length > 0
 /** To be called with the answer, while one is asked. */
 export const asking = shallowRef<(discard: boolean) => void>()
 
-/** Waits while one is asked, for nothing to be saved that one is about to discard. */
+/** Whether one is making something for a form to choose (SelectOrNew.vue). */
+export const making = shallowRef(false)
+
+/**
+ * Waits while one is asked, for nothing to be saved that one is about to discard, and while one makes
+ * what is to be chosen.
+ */
 export async function answered(): Promise<void> {
-  while (asking.value) {
+  while (asking.value || making.value) {
     await new Promise<void>((resolve) => {
       watch(
-        asking,
+        [asking, making],
         () => {
           resolve()
         },

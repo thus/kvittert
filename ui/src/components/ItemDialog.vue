@@ -7,11 +7,11 @@ import {
   useBooks,
   usePath,
   freeNumber,
-  type Account,
   type AccountKind,
   type Activity,
   type Category,
   type Direction,
+  type Item,
 } from '../books'
 import { writeBankNumber } from '../bankFile'
 import { parseAmount, writeAmount } from '../money'
@@ -19,13 +19,14 @@ import { errorText, formatDay, t } from '../text'
 import { useDialog } from '../useDialog'
 import { useAction } from '../useLoad'
 
-/** Makes or changes an account, a category or an activity: `item` is what it is now, if it is one. */
-export type Item =
-  | { of: 'accounts'; item?: Account }
-  | { of: 'categories'; kind: Direction; item?: Category }
-  | { of: 'activities'; item?: Activity }
+/** Makes or changes an account, a category or an activity. */
 const { what } = defineProps<{ what: Item }>()
-const emit = defineEmits<{ close: []; saved: []; deleted: [name: string] }>()
+/** `saved` tells of a category or an activity that is new. */
+const emit = defineEmits<{
+  close: []
+  saved: [made?: Category | Activity]
+  deleted: [name: string]
+}>()
 
 const id = useId()
 const path = `${usePath()}/${what.of}`
@@ -90,6 +91,8 @@ const title = computed(() => {
   if (what.of === 'accounts') return t.setting.newAccount
   return what.of === 'activities' ? t.activity.new : t.setting.newCategory[what.kind]
 })
+/** Whether to tell that categories are best kept few. */
+const fewer = what.of === 'categories' && !what.item
 const NAME = ['required', 'too_long', 'name_taken']
 const code = computed(() => (error.value instanceof ApiError ? error.value.code : ''))
 const wrongName = computed(() => NAME.includes(code.value))
@@ -125,14 +128,23 @@ function body(): object {
   }
 }
 
+/** What was made, as the accounts have it. */
+function asMade(id: string): Category | Activity | undefined {
+  const made = { id, name: name.value.trim(), closed: false, used: false }
+  if (what.of === 'activities') return { ...made, day: day.value || null }
+  if (what.of === 'categories') return { ...made, number: Number(number.value), kind: what.kind }
+  return undefined
+}
+
 async function save() {
+  let made: Category | Activity | undefined
   const ok = await run(async () => {
     if (name.value.trim() === '') throw new ApiError(422, 'required')
     if (what.item) await api.put(`${path}/${what.item.id}`, body())
-    else await api.post(path, body())
+    else made = asMade((await api.post<{ id: string }>(path, body())).id)
   })
   if (ok) {
-    emit('saved')
+    emit('saved', made)
     close()
     return
   }
@@ -184,11 +196,16 @@ async function remove() {
           maxlength="80"
           autofocus
           :aria-invalid="wrongName"
-          :aria-describedby="wrongName ? `${id}-name-error` : undefined"
+          :aria-describedby="
+            [wrongName && `${id}-name-error`, fewer && `${id}-name-hint`]
+              .filter(Boolean)
+              .join(' ') || undefined
+          "
         />
         <p v-if="wrongName" :id="`${id}-name-error`" class="field-error small">
           {{ errorText(error) }}
         </p>
+        <p v-if="fewer" :id="`${id}-name-hint`" class="hint">{{ t.setting.newCategoryHint }}</p>
       </div>
       <div v-if="what.of !== 'activities'" class="field">
         <label :for="`${id}-number`">{{ t.setting.number }}</label>

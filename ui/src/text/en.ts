@@ -610,6 +610,7 @@ export const en: Text = {
     expense: 'Expenses',
     noCategories: 'No categories yet.',
     newCategory: { income: 'New income category', expense: 'New expense category' },
+    newCategoryHint: 'Is it only for one event? Make an activity instead.',
     common: 'Add common categories',
     commonCategories: {
       income: [

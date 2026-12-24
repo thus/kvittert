@@ -49,6 +49,12 @@ export interface Activity {
   used: boolean
 }
 
+/** What is made or changed in a dialog: `item` is what it is now, if it is one. */
+export type Item =
+  | { of: 'accounts'; item?: Account }
+  | { of: 'categories'; kind: Direction; item?: Category }
+  | { of: 'activities'; item?: Activity }
+
 export interface Closing {
   /** The calendar year it begins in. */
   year: number
