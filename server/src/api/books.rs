@@ -11,10 +11,10 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{PgConnection, Postgres, Transaction};
-use time::Date;
+use time::{Date, OffsetDateTime};
 use uuid::Uuid;
 
-use super::{Json, Path, Right, line};
+use super::{Json, Path, Right, line, years};
 use crate::{
     AppState,
     auth::{Member, Treasurer},
@@ -85,6 +85,7 @@ pub(super) enum Direction {
 struct Books {
     #[serde(flatten)]
     settings: Settings,
+    closings: Vec<Closing>,
     accounts: Vec<Account>,
     categories: Vec<Category>,
     activities: Vec<Activity>,
@@ -95,6 +96,8 @@ struct Settings {
     prefix: String,
     /// The first day of the accounts, and of a year.
     begins: Date,
+    /// The first day of the first year that is not closed.
+    open: Date,
     /// Whether anything is recorded, so that neither can change.
     used: bool,
     /// Whether neither `prefix` nor `begins` can change.
@@ -104,6 +107,16 @@ struct Settings {
     unpaid: i64,
     /// How many transactions of the bank are neither recorded nor set aside.
     unrecorded: i64,
+}
+
+/// Of a year whose accounts are done.
+#[derive(Serialize, sqlx::FromRow)]
+struct Closing {
+    /// That it begins in.
+    year: i32,
+    by: String,
+    #[serde(with = "time::serde::rfc3339")]
+    at: OffsetDateTime,
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -167,9 +180,13 @@ macro_rules! used {
 /// All of it but the entries, for everyone who has access.
 async fn books(State(state): State<AppState>, by: Member) -> Result<Json<Books>> {
     let settings = sqlx::query_as(
-        "select prefix, begins, last_number > 0 as used,
-                last_number > 0 or exists (select from bank_lines
-                                           where organization_id = $1) as settled,
+        "select prefix, begins,
+                coalesce((select max(last_day) + 1 from closed_years
+                          where organization_id = $1), begins) as open,
+                last_number > 0 as used,
+                last_number > 0
+                    or exists (select from bank_lines where organization_id = $1)
+                    or exists (select from closed_years where organization_id = $1) as settled,
                 (now() at time zone 'Europe/Oslo')::date as today,
                 (select count(*) from entries e
                  where e.organization_id = $1 and e.kind = 'outlay'
@@ -181,6 +198,15 @@ async fn books(State(state): State<AppState>, by: Member) -> Result<Json<Books>>
     )
     .bind(by.organization)
     .fetch_one(&state.db)
+    .await?;
+    let closings = sqlx::query_as(
+        "select extract(year from c.first_day)::integer as year, u.name as by, c.closed_at as at
+         from closed_years c join users u on u.id = c.closed_by
+         where c.organization_id = $1
+         order by c.last_day desc",
+    )
+    .bind(by.organization)
+    .fetch_all(&state.db)
     .await?;
     let accounts = sqlx::query_as(concat!(
         "select a.id, a.number, a.kind, a.name, a.bank_number, a.opening, a.closed, ",
@@ -214,6 +240,7 @@ async fn books(State(state): State<AppState>, by: Member) -> Result<Json<Books>>
     .await?;
     Ok(Json(Books {
         settings,
+        closings,
         accounts,
         categories,
         activities,
@@ -244,7 +271,8 @@ async fn set(
     let set = sqlx::query(
         "update organizations set prefix = $2, begins = $3
          where id = $1 and last_number = 0
-             and not exists (select from bank_lines where organization_id = $1)",
+             and not exists (select from bank_lines where organization_id = $1)
+             and not exists (select from closed_years where organization_id = $1)",
     )
     .bind(by.organization)
     .bind(&prefix)
@@ -371,7 +399,17 @@ async fn delete_unused(
     (used, delete): (&'static str, &'static str),
     kind: Kind,
 ) -> Result<Json<Made>> {
-    let mut tx = begin(state, by).await?;
+    let tx = begin(state, by).await?;
+    delete_unused_in(tx, by, id, (used, delete), kind).await
+}
+
+async fn delete_unused_in(
+    mut tx: Transaction<'static, Postgres>,
+    by: &Treasurer,
+    id: Uuid,
+    (used, delete): (&'static str, &'static str),
+    kind: Kind,
+) -> Result<Json<Made>> {
     let used: Option<bool> = sqlx::query_scalar(used)
         .bind(by.organization)
         .bind(id)
@@ -441,6 +479,9 @@ async fn make_account(
         return Err(Error::invalid("kind", "not_a_kind"));
     }
     let mut tx = begin(&state, &by).await?;
+    if new.opening != 0 {
+        years::check_none_closed(&mut tx, by.organization).await?;
+    }
     let id = sqlx::query_scalar(
         "insert into accounts (organization_id, kind, name, opening, closed, number, bank_number)
          values ($1, $2, $3, $4, $5, $6, $7) returning id",
@@ -459,6 +500,15 @@ async fn make_account(
     Ok((StatusCode::CREATED, made))
 }
 
+async fn opening_of(tx: &mut PgConnection, organization: Uuid, account: Uuid) -> Result<i64> {
+    sqlx::query_scalar("select opening from accounts where organization_id = $1 and id = $2")
+        .bind(organization)
+        .bind(account)
+        .fetch_optional(tx)
+        .await?
+        .ok_or(Error::NotFound)
+}
+
 async fn change_account(
     State(state): State<AppState>,
     by: Treasurer,
@@ -467,6 +517,10 @@ async fn change_account(
 ) -> Result<Json<Made>> {
     let (new, detail) = new.checked()?;
     let mut tx = begin(&state, &by).await?;
+    let opening = opening_of(&mut tx, by.organization, id).await?;
+    if opening != new.opening {
+        years::check_none_closed(&mut tx, by.organization).await?;
+    }
     // What is owed is never where money is, nor the other way around.
     let id = sqlx::query_scalar(
         "update accounts set kind = $3, name = $4, opening = $5, closed = $6, number = $7,
@@ -501,7 +555,11 @@ async fn delete_account(
     let delete = "delete from accounts a where organization_id = $1 and id = $2
                   returning jsonb_build_object('number', number, 'kind', kind, 'name', name,
                       'bankNumber', bank_number, 'opening', opening, 'closed', closed)";
-    delete_unused(&state, &by, id, (used, delete), Kind::AccountDeleted).await
+    let mut tx = begin(&state, &by).await?;
+    if opening_of(&mut tx, by.organization, id).await? != 0 {
+        years::check_none_closed(&mut tx, by.organization).await?;
+    }
+    delete_unused_in(tx, &by, id, (used, delete), Kind::AccountDeleted).await
 }
 
 #[derive(Deserialize)]

@@ -4,7 +4,7 @@ Accounts for a parents' council (FAU): what comes in and goes out, by account an
 and the yearly accounts. The stack and look are those of Årshjul: Axum, SQLx and
 PostgreSQL behind a Vue 3 UI.
 
-Status: steps 1 to 4 of [what to build](#what-to-build-in-order) are built. The rest is to come.
+Status: steps 1 to 4 of [what to build](#what-to-build-in-order) are built, and closing a year. The rest is to come.
 
 ## Names
 
@@ -101,8 +101,10 @@ undo it only, with a reason. A reversal is an entry with an ID of its own, on th
 that nothing is left of it in any year or activity. Receipts can be added to an entry later, but not removed.
 
 Accounts, categories and activities are closed rather than deleted, but for those that nothing is of: no entry,
-also not one that is reversed, and no file from the bank. An opening balance can be corrected, which is logged.
-What IDs begin with, and the first day of the accounts, are settled once something is recorded.
+also not one that is reversed, and no file from the bank. An opening balance can be corrected until a year is
+closed, which is logged.
+What IDs begin with, and the first day of the accounts, are settled once something is recorded or a year
+is closed.
 
 A paid outlay can be corrected as long as it is still an outlay of the same amount: the payment then is of the new
 one. For anything else, the payment is reversed first. No payment is from before the purchase.
@@ -130,7 +132,8 @@ choose the account by themselves, and what is of one account is refused for anot
 file is undone, as it may have been of another account.
 
 Files may overlap. As the lines have no ID, they are counted: of those with the same day, text and amount, only as
-many are added as the file has more of than are there. Those from before the accounts begin, or of a day to come, are left out. An upload can be undone while none of its lines are linked.
+many are added as the file has more of than are there. Those from before the accounts begin, or of a day to come,
+are left out. An upload can be undone while none of its lines are linked.
 
 For each line, the app suggests what it is:
 
@@ -158,7 +161,8 @@ same sum. "Disponibelt beløp" is not used, as it can have a credit or what is r
 
 The page of the bank compares the latest balance of each account with the accounts of that day. If they differ, it
 tells what of: transactions not recorded, set aside, or recorded on a later day, and entries that the bank has on a
-later day, or that no transaction is linked to. What is left is unexplained: another opening balance, or transactions that are not uploaded.
+later day, or that no transaction is linked to. What is left is unexplained: another opening balance, or
+transactions that are not uploaded.
 
 ### The ID
 
@@ -183,18 +187,32 @@ Such as `FAU-142`: a prefix chosen for the organization, and a number.
 
 So an activity has its income at once, and what is on its way on 31 July is in the balance of the right year.
 
-### Checking against the bank
-
-The treasurer enters the balance of an account on a date, from its statement, which can be attached. The app
-shows the difference from the accounts, and when each account was last checked.
-
 ### Closing a year
 
-A list shows what remains: expenses with neither receipt nor explanation, what is still to be paid, accounts not
-checked on the last day, and money on its way from Vipps. Only accounts that do not match stop the closing.
+The treasurer closes a year on the page of its reports once it is over, the first one first. A list shows what
+remains on its last day. Two things stop the closing:
 
-Once closed, nothing can be posted in the year. Balances carry on by themselves. A mistake found later is
-corrected in the open year, or an administrator opens the closed one, with a reason that is logged.
+- transactions of the bank that are neither recorded nor set aside
+- an account that does not match the bank. What the bank had on the last day is a balance from then or later, less
+  what came after that day, and one that matches is enough. Without one, the latest balance before it is compared
+  as of its own day. What the bank has on the other side of that day than the accounts do, such as a payment of
+  31 July that it has on 2 August, is known and does not count. What is
+  set aside is either not in the accounts or is there otherwise, such as one told of twice, and the account matches
+  if it does either way. The list tells of the
+  entries that no transaction is linked to, and what is unexplained
+
+The rest is only told: accounts that the bank has told no balance of, or none from the last day or later,
+money on its way from Vipps, cash, outlays that were not paid yet, and purchases with an explanation in place of a
+receipt.
+
+Once closed, nothing can be recorded, corrected or reversed on a day of the year, and no opening balance changes,
+which the database refuses as well. Balances carry on by themselves. What does not change the figures still can: an
+outlay from it is paid in the next year, receipts are added, transactions are linked, and accounts, categories and
+activities get other names.
+
+What was left out is recorded in the open year. If the bank tells of it with a day of the closed one, the first open
+day is proposed. For what is wrong, an administrator opens the last closed year
+again, with a reason that is logged.
 
 ## Reports
 
@@ -276,7 +294,7 @@ not settled, but five years is a sensible rule regardless.
 2. Accounts, categories, activities, and entries with receipts and IDs.
 3. Outlays and payments, transfers, numbers, and transactions from the bank's file.
 4. Reports, and checking against the bank.
-5. Budget, and closing a year.
+5. Closing a year, and budget.
 6. Server setup with backups. Done, before 5.
 
 Later: deleting an organization, links to Årshjul, and fetching transactions through a licensed go-between.

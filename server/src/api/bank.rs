@@ -524,7 +524,11 @@ pub(super) async fn check_not_moved(
                   join entries e on e.id = p.entry_id
                   join postings o on o.entry_id = e.id and o.account_id <> b.account_id
              where b.organization_id = $1 and b.id = $2 and e.kind = 'transfer'
-                 and o.account_id = any($3) and abs(e.day - b.day) <= 7
+                 and o.account_id = any($3)
+                 -- One of a closed year is recorded as the next begins.
+                 and least(abs(e.day - b.day), abs(e.day - greatest(b.day, (
+                     select max(last_day) + 1 from closed_years
+                     where organization_id = $1)))) <= 7
                  and not exists (select from entries x where x.reverses = e.id)
                  and not exists (select from bank_lines l
                                  where l.entry_id = e.id and l.account_id = b.account_id))",

@@ -8,6 +8,7 @@ mod payments;
 mod people;
 mod receipts;
 mod reports;
+mod years;
 
 use axum::{
     Router,
@@ -59,6 +60,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .merge(receipts::routes())
         .merge(bank::routes())
         .merge(reports::routes())
+        .merge(years::routes())
         .fallback(async || Error::NotFound)
 }
 

@@ -21,6 +21,7 @@ use super::{
     books::{MOST, begin},
     line, optional_line,
     receipts::{self, Receipt},
+    years,
 };
 use crate::{
     AppState,
@@ -617,12 +618,14 @@ pub(super) async fn check_day(tx: &mut PgConnection, organization: Uuid, day: Da
     )
     .bind(organization)
     .bind(day)
-    .fetch_one(tx)
+    .fetch_one(&mut *tx)
     .await?;
     if early {
         Err(Error::invalid("day", "before_start"))
     } else if late {
         Err(Error::invalid("day", "in_future"))
+    } else if years::is_closed(tx, organization, day).await? {
+        Err(Error::invalid("day", "year_closed"))
     } else {
         Ok(())
     }
@@ -693,8 +696,8 @@ async fn make_reversal(
     wrong: Uuid,
     reversal: &Reversal,
 ) -> Result<Recorded> {
-    let (kind, reversed, paid): (String, bool, bool) = sqlx::query_as(
-        "select kind, exists (select from entries x where x.reverses = e.id),
+    let (kind, day, reversed, paid): (String, Date, bool, bool) = sqlx::query_as(
+        "select kind, day, exists (select from entries x where x.reverses = e.id),
                 exists (select from settlements s where s.outlay_id = e.id)
          from entries e where organization_id = $1 and id = $2",
     )
@@ -708,6 +711,9 @@ async fn make_reversal(
     }
     if paid {
         return Err(Error::Conflict("is_paid"));
+    }
+    if years::is_closed(&mut *tx, by.organization, day).await? {
+        return Err(Error::Conflict("year_closed"));
     }
     // What a payment was of is to be paid again.
     sqlx::query("delete from settlements where payment_id = $1")

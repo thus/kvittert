@@ -6,6 +6,7 @@ mod bank;
 mod books;
 mod migrations;
 mod outlays;
+mod years;
 
 use std::{collections::HashMap, env, time::Duration};
 
@@ -377,6 +378,7 @@ fn organization_routes(path: &str) -> Vec<(Method, String)> {
         (Method::DELETE, format!("members/{id}")),
         (Method::POST, "invitations".to_owned()),
         (Method::DELETE, format!("invitations/{id}")),
+        (Method::POST, "years/2026/opening".to_owned()),
     ]
     .map(|(method, route)| (method, format!("{path}/{route}")))
     .to_vec()

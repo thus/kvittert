@@ -44,6 +44,8 @@ fn changes(path: &str) -> Vec<(Method, String)> {
         (Method::POST, "bank".to_owned()),
         (Method::PUT, format!("bank/{id}")),
         (Method::DELETE, format!("bank/imports/{id}")),
+        (Method::GET, "years/2026/closing".to_owned()),
+        (Method::POST, "years/2026/closing".to_owned()),
     ]
     .map(|(method, route)| (method, format!("{path}/{route}")))
     .to_vec()
