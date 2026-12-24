@@ -305,7 +305,7 @@ export const nb = {
   banking: {
     upload: 'Last opp fra banken',
     howTo:
-      'I nettbanken til DNB Bedrift: gå til Konto og Siste transaksjoner, velg konto og periode, og trykk Til CSV-fil. Filene kan gjerne overlappe.',
+      'I nettbanken til DNB Bedrift: gå til Konto og Siste transaksjoner, velg én eller flere kontoer og periode, og trykk Til CSV-fil. Filene kan gjerne overlappe.',
     noAccounts: 'Legg først inn bankkontoen under Oppsett.',
     open: 'Å føre',
     all: 'Alle',
@@ -331,11 +331,28 @@ export const nb = {
     unlinkWho: (what: string) => `Koble fra: ${what}`,
     notRecorded: 'Ikke ført',
     account: 'Hvilken konto er filen fra?',
+    accountOf: (number: string, name?: string) =>
+      `Hvilken konto er ${name ? `${number} ${name}` : number}?`,
+    leaveOut: 'Ikke ta med',
+    twice: 'Velg ulike kontoer.',
+    mixed: 'Filen er fra flere kontoer. Velg kolonnen som har kontonummeret.',
+    apart:
+      'Summene i filen stemmer ikke med transaksjonene som ble funnet. Se over kolonnene, eller last ned filen på nytt.',
+    balance: (day: string) => `Saldo i banken etter ${day}`,
+    balanceHint:
+      'Det som sto på kontoen etter den siste transaksjonen i filen. Da sjekker appen regnskapet mot banken.',
     fileOf: (number: string) => `Filen er fra ${number}.`,
     remembers: 'Appen husker kontonummeret til neste gang.',
     columns: 'Kolonner',
     columnsHint: 'Se over at riktig kolonne er valgt. Banker endrer filene sine av og til.',
-    column: { day: 'Dato', description: 'Tekst', amount: 'Beløp', out: 'Ut', in: 'Inn' },
+    column: {
+      day: 'Dato',
+      description: 'Tekst',
+      amount: 'Beløp',
+      out: 'Ut',
+      in: 'Inn',
+      account: 'Kontonummer',
+    },
     noColumn: 'Ingen',
     columnName: (number: number, name: string) =>
       name ? `${String(number)}: ${name}` : `Kolonne ${String(number)}`,

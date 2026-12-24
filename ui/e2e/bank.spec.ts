@@ -273,8 +273,11 @@ function bankNumber(nth: number): string {
   }
 }
 
+/** The number of the bank account, once a file has told it. */
+let known = ''
 test('checks the balance against the bank, and knows its own accounts', async ({ page }) => {
   const [number, savingsNumber] = [bankNumber(1), bankNumber(2)]
+  known = number
   await goTo(page, 'Oppsett')
   await page.getByRole('button', { name: 'Ny konto' }).click()
   const dialog = page.getByRole('dialog')
@@ -343,6 +346,87 @@ test('checks the balance against the bank, and knows its own accounts', async ({
   await dialog.getByRole('button', { name: 'Legg inn' }).click()
   await expect(dialog.getByRole('alert')).toContainText('Filen er fra en annen konto.')
   await dialog.getByRole('button', { name: 'Avbryt' }).click()
+})
+
+test('adds a file of several accounts to each of them', async ({ page }) => {
+  // The number of one is known from the test above, and that of the other is not.
+  const [number, unknown] = [known, bankNumber(3)]
+  const club = `Klubb ${run}`
+  await goTo(page, 'Oppsett')
+  await page.getByRole('button', { name: 'Ny konto' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Navn').fill(club)
+  await dialog.getByRole('button', { name: 'Lagre' }).click()
+  await expect(dialog).toHaveCount(0)
+
+  await goTo(page, 'Bank')
+  const rowOf = (of: string, day: string, text: string, out: string, into: string) =>
+    `"${of}";"FAU";"NOK";"${day}";"${text} ${run}";"B";"Overføring";"${day}";"${out}";"${into}"`
+  const file = (sum: string) => ({
+    name: `flere ${run}.csv`,
+    mimeType: 'text/csv',
+    buffer: Buffer.from(
+      [
+        '"Konto";"Kontonavn"',
+        `"${number}";"FAU"`,
+        `"${unknown}";"Fredagsklubb"`,
+        '"Sum inn på konto";"Sum ut av konto"',
+        `"${sum}";"-80,00"`,
+        '"Kontonummer";"Kontonavn";"Valuta";"Bokført dato";"Forklarende tekst";"Status";"Transaksjonstype";"Rentedato";"Ut";"Inn"',
+        rowOf(number, '24.11.2026', 'Gave', '', '300,00'),
+        rowOf(unknown, '25.11.2026', 'Saft', '-80,00', ''),
+      ].join('\r\n'),
+    ),
+  })
+  const upload = page.locator('input[type=file]')
+  await upload.setInputFiles(file('999,00'))
+  await expect(dialog.getByLabel(/^Hvilken konto er .* FAU\?/)).toBeFocused()
+  await expect(dialog.getByText('Summene i filen stemmer ikke')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Avbryt' }).click()
+
+  await upload.setInputFiles(file('300,00'))
+  await expect(dialog.getByText('Fant 2 transaksjoner.')).toBeVisible()
+  await expect(dialog.getByText('Summene i filen')).toHaveCount(0)
+  // Nothing is added while it is not known which account each is on.
+  await dialog.getByLabel('Kontonummer', { exact: true }).selectOption({ label: 'Ingen' })
+  await expect(dialog.getByText('Filen er fra flere kontoer.')).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Legg inn' })).toHaveCount(0)
+  await expectSound(page)
+  await dialog.getByLabel('Kontonummer', { exact: true }).selectOption({ label: '1: Kontonummer' })
+  const first = dialog.getByLabel(/^Hvilken konto er .* FAU\?/)
+  const other = dialog.getByLabel(/^Hvilken konto er .* Fredagsklubb\?/)
+  await expect(first.locator('option:checked')).toContainText(bank)
+  await dialog.getByRole('button', { name: 'Legg inn' }).click()
+  await expect(other).toBeFocused()
+  await expect(other).toHaveAccessibleDescription(/Velg/)
+  await pick(other, bank)
+  await expect(dialog.getByText('Velg ulike kontoer.')).toHaveCount(2)
+  await pick(other, club)
+  await expect(dialog.getByText('Appen husker kontonummeret')).toBeVisible()
+  const balance = dialog.getByLabel(/^Saldo i banken etter 25\. nov/)
+  await balance.fill('mye')
+  await dialog.getByRole('button', { name: 'Legg inn' }).click()
+  await expect(balance).toBeFocused()
+  await expectSound(page)
+  await balance.fill('-80')
+  await dialog.getByRole('button', { name: 'Legg inn' }).click()
+  await expect(page.getByText('2 nye transaksjoner er lagt inn.')).toBeVisible()
+  await expect(row(page, `Gave ${run}`)).toContainText(bank)
+  await expect(row(page, `Saft ${run}`)).toContainText(club)
+  await expect(
+    page
+      .getByRole('article')
+      .filter({ hasText: club })
+      .getByRole('row', { name: /^I banken/ }),
+  ).toContainText('−80,00')
+  await expectSound(page)
+
+  // Both are known now, and one of them may be left out.
+  await upload.setInputFiles(file('300,00'))
+  await expect(other.locator('option:checked')).toContainText(club)
+  await pick(first, 'Ikke ta med')
+  await dialog.getByRole('button', { name: 'Legg inn' }).click()
+  await expect(page.getByText('0 nye transaksjoner er lagt inn. 1 var der fra før.')).toBeVisible()
 })
 
 test('lets who may only look see it all', async ({ page, browser }) => {

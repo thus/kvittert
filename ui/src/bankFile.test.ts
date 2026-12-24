@@ -5,11 +5,11 @@ import {
   guess,
   isExcel,
   NONE,
-  readAccount,
   readAmount,
   readBankNumber,
   readDay,
   readLines,
+  readParts,
   readRows,
 } from './bankFile'
 
@@ -46,12 +46,20 @@ describe('a file from the bank', () => {
     const rows = readRows(decode(bytes.buffer))
     const { skip } = guess(rows)
     const { lines } = read(decode(bytes.buffer))
-    expect(readAccount(rows, skip, lines)).toEqual({
-      number: '12345678903',
-      balance: { day: '2026-11-11', amount: 314_950 },
+    const account = { number: '12345678903', name: 'FAU Solbakken skole' }
+    expect(readParts(rows, skip, lines)).toEqual({
+      parts: [{ ...account, lines, balance: { day: '2026-11-11', amount: 314_950 } }],
+      several: false,
+      mixed: false,
+      apart: false,
     })
     // There is no balance to trust where some of it is not read.
-    expect(readAccount(rows, skip, lines.slice(1))).toEqual({ number: '12345678903' })
+    expect(readParts(rows, skip, lines.slice(1))).toEqual({
+      parts: [{ ...account, lines: lines.slice(1) }],
+      several: false,
+      mixed: false,
+      apart: true,
+    })
     expect(read(decode(bytes.buffer))).toEqual({
       lines: [
         { day: '2026-11-11', description: 'Fra 1234.56.78902', amount: 340_000 },
@@ -59,6 +67,73 @@ describe('a file from the bank', () => {
       ],
       unread: [],
     })
+  })
+
+  it('is read as DNB Bedrift writes it of several accounts', () => {
+    const text = (last: string) => `"Konto";"Kontonavn"
+"1234.56.78903";"FAU Solbakken skole"
+"1234.56.78911";"Fredagsklubb"
+"Sum inn på konto";"Sum ut av konto"
+"3.400,00";"-1.256,50"
+"Kontonummer";"Kontonavn";"Valuta";"Bokført dato";"Forklarende tekst";"Status";"Transaksjonstype";"Rentedato";"Ut";"Inn";"Arkivref.";"Referanse"
+"1234.56.78903";"FAU SOLBAKKEN SKOLE";"NOK";"11.11.2026";"Fra 1234.56.78911";"B";"Kontoregulering";"11.11.2026";"";"3.400,00";"100000001";"2000001"
+"1234.56.78911";"FREDAGSKLUBB";"NOK";"03.11.2026";"Marte Lunde";"B";"Overføring innland";"03.11.2026";"-1.250,50";"";"100000002";""
+"${last}";"FAU SOLBAKKEN SKOLE";"NOK";"01.11.2026";"Gebyr";"B";"Omkostninger";"01.11.2026";"-6,00";"";"100000003";""`
+    const rows = readRows(text('1234.56.78903'))
+    const guessed = guess(rows)
+    const { lines, unread } = readLines(rows, guessed)
+    expect(unread).toEqual([])
+    const [first, second] = ['12345678903', '12345678911']
+    expect(readParts(rows, guessed.skip, lines)).toEqual({
+      parts: [
+        {
+          number: first,
+          name: 'FAU Solbakken skole',
+          lines: [
+            { day: '2026-11-11', description: 'Fra 1234.56.78911', amount: 340_000, number: first },
+            { day: '2026-11-01', description: 'Gebyr', amount: -600, number: first },
+          ],
+        },
+        {
+          number: second,
+          name: 'Fredagsklubb',
+          lines: [
+            { day: '2026-11-03', description: 'Marte Lunde', amount: -125_050, number: second },
+          ],
+        },
+      ],
+      several: true,
+      mixed: false,
+      apart: false,
+    })
+    // Without that column nobody knows which is on which.
+    const blind = { ...guessed, columns: { ...guessed.columns, account: NONE } }
+    expect(readParts(rows, guessed.skip, readLines(rows, blind).lines)).toMatchObject({
+      parts: [],
+      mixed: true,
+    })
+    // One that is of no account is not read, and is missed in the sums, wherever it is.
+    const odd = readRows(text('?'))
+    for (const each of [odd, [...odd.slice(0, 6), ...odd.slice(6).reverse()]]) {
+      const read = readLines(each, guess(each))
+      expect(read.unread).toHaveLength(1)
+      expect(readParts(each, guessed.skip, read.lines)).toMatchObject({ apart: true, mixed: false })
+    }
+    // It is of several, also if only one has any.
+    const one = [...rows.slice(0, 6), ...rows.slice(7, 8)]
+    expect(readParts(one, guessed.skip, readLines(one, guessed).lines)).toMatchObject({
+      parts: [{ number: second, name: 'Fredagsklubb' }],
+      several: true,
+    })
+  })
+
+  it('is not split by the accounts of those who were paid', () => {
+    const rows = readRows(`Dato;Tekst;Konto;Beløp
+09.10.2026;Marte Lunde;1234.56.78903;-75,00
+10.10.2026;Kiwi;;-20,00`)
+    const { lines, unread } = readLines(rows, guess(rows))
+    expect(unread).toEqual([])
+    expect(readParts(rows, 1, lines)).toMatchObject({ parts: [{ lines }], several: false })
   })
 
   it('is read with one amount, after lines about the account', () => {

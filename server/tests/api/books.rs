@@ -664,7 +664,7 @@ async fn an_account_or_activity_can_be_deleted_until_it_is_used() {
         books.record(with(outlay, "account", json!(paying))).await;
         let imported = account(1932).await;
         let line = json!({"day": "2026-10-09", "description": "Kiwi", "amount": -75});
-        let file = json!({"account": imported, "file": "dnb.csv", "lines": [line]});
+        let file = json!({"file": "dnb.csv", "accounts": [{"account": imported, "lines": [line]}]});
         books.post("bank", file).await.ok();
         for (number, id) in [(1931, &paying), (1932, &imported), (1920, &books.bank)] {
             if number == 1920 {

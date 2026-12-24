@@ -304,7 +304,7 @@ export const en: Text = {
   banking: {
     upload: 'Upload from the bank',
     howTo:
-      'In the online bank of DNB Bedrift: go to Konto and Siste transaksjoner, choose account and period, and press Til CSV-fil. The files may well overlap.',
+      'In the online bank of DNB Bedrift: go to Konto and Siste transaksjoner, choose one or more accounts and period, and press Til CSV-fil. The files may well overlap.',
     noAccounts: 'First add the bank account under Setup.',
     open: 'To record',
     all: 'All',
@@ -330,11 +330,27 @@ export const en: Text = {
     unlinkWho: (what) => `Unlink ${what}`,
     notRecorded: 'Not recorded',
     account: 'Which account is the file from?',
+    accountOf: (number, name) => `Which account is ${name ? `${number} ${name}` : number}?`,
+    leaveOut: 'Leave out',
+    twice: 'Choose different accounts.',
+    mixed: 'The file is of several accounts. Choose the column that has the account number.',
+    apart:
+      'The sums in the file are not those of the transactions found. See that the columns are right, or download the file again.',
+    balance: (day) => `Balance in the bank after ${day}`,
+    balanceHint:
+      'What was on the account after the last transaction in the file. The app then checks the accounts against the bank.',
     fileOf: (number) => `The file is of ${number}.`,
     remembers: 'The app remembers the account number for the next time.',
     columns: 'Columns',
     columnsHint: 'See that the right columns are chosen. Banks change their files at times.',
-    column: { day: 'Date', description: 'Text', amount: 'Amount', out: 'Out', in: 'In' },
+    column: {
+      day: 'Date',
+      description: 'Text',
+      amount: 'Amount',
+      out: 'Out',
+      in: 'In',
+      account: 'Account number',
+    },
     noColumn: 'None',
     columnName: (number, name) =>
       name ? `${String(number)}: ${name}` : `Column ${String(number)}`,

@@ -196,14 +196,18 @@ async function keepBooks(organization: string, cookie: string): Promise<void> {
   // As by a file: most of it is recorded above, and some is to be.
   const line = (day: string, description: string, amount: number) => ({ day, description, amount })
   await post('bank', {
-    account: bank,
     file: 'Brukskonto desember.csv',
-    lines: [
-      line('2026-12-07', 'Overføring Marte Lunde FAU-12', -54_600),
-      line('2026-12-08', 'Overføring Ingrid Solberg', -32_000),
-      line('2026-12-14', 'Vipps utbetaling', 115_935),
-      line('2026-12-15', 'Rema 1000 Solbakken', -27_490),
-      line('2026-12-18', 'Gebyr nettbank', -7_500),
+    accounts: [
+      {
+        account: bank,
+        lines: [
+          line('2026-12-07', 'Overføring Marte Lunde FAU-12', -54_600),
+          line('2026-12-08', 'Overføring Ingrid Solberg', -32_000),
+          line('2026-12-14', 'Vipps utbetaling', 115_935),
+          line('2026-12-15', 'Rema 1000 Solbakken', -27_490),
+          line('2026-12-18', 'Gebyr nettbank', -7_500),
+        ],
+      },
     ],
   })
 }

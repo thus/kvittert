@@ -118,13 +118,15 @@ one. For anything else, the payment is reversed first. No payment is from before
 
 ### Transactions from the bank
 
-The treasurer downloads a CSV file in the online bank, chooses the account, and uploads it. The browser reads the
-file and shows what it found, and they can choose the columns themselves if it guessed wrong, as banks change
-these files without saying so. The server gets only day, text and amount, and what the file has of its account:
-its number, and what there is on it after the last transaction.
+The treasurer downloads a CSV file in the online bank, of one account or of several, and uploads it. The browser
+reads the file and shows what it found on each account, and they can choose the columns themselves if it guessed
+wrong, as banks change these files without saying so. The server gets only day, text and amount, and what the
+file has of each account: its number, and what there is on it after the last transaction. A file of several
+accounts does not tell the latter, so one may write it. Such a file is added to all of its accounts or to none,
+but for those one leaves out. One is warned if what was read does not come to the sums in the file.
 
 The first file of an account gives it its number, unless one has written it under Setup. From then on, its files
-choose the account by themselves, and a file of one account is refused for another. The number goes if that first
+choose the account by themselves, and what is of one account is refused for another. The number goes if that first
 file is undone, as it may have been of another account.
 
 Files may overlap. As the lines have no ID, they are counted: of those with the same day, text and amount, only as

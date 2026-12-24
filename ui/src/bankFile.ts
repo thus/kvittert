@@ -6,6 +6,8 @@ export interface BankFileLine {
   description: string
   /** In øre: less than nothing for what went out. */
   amount: number
+  /** The number of the account it is on, in a file that may be of several. */
+  number?: string
 }
 
 /** Which columns have what: either one amount with its sign, or what went out and in by itself. */
@@ -15,6 +17,8 @@ export interface Columns {
   amount: number
   out: number
   in: number
+  /** The number of the account, if each row has it. */
+  account: number
 }
 /** Of a column there is not. */
 export const NONE = -1
@@ -116,6 +120,30 @@ const NAMES: Record<keyof Columns, RegExp[]> = {
   ],
   out: [/^(beløp |amount )?(ut|out)\b/, /^(uttak|debet|debit|belastet)/],
   in: [/^(beløp |amount )?(inn|in)\b/, /^(innskudd|kredit|credit|godskrevet)/],
+  account: [/^konto(nummer)?$/],
+}
+
+/** Where a cell of `rows` is that is called `name`. */
+function findCell(rows: string[][], name: RegExp): { index: number; at: number } | undefined {
+  for (const [index, row] of rows.entries()) {
+    const at = row.findIndex((cell) => name.test(cell.toLowerCase()))
+    if (at !== NONE) return { index, at }
+  }
+  return undefined
+}
+
+/** The accounts that are listed in `top`, each on a row of its own: their names by number. */
+function listed(top: string[][]): Map<string, string> {
+  const names = new Map<string, string>()
+  const head = findCell(top, /^konto(nummer)?$/)
+  if (!head) return names
+  const named = top[head.index]?.findIndex((cell) => /^kontonavn$/i.test(cell)) ?? NONE
+  for (const row of top.slice(head.index + 1)) {
+    const number = readBankNumber(row[head.at] ?? '')
+    if (number === undefined) break
+    names.set(number, row[named] ?? '')
+  }
+  return names
 }
 
 export interface Guess {
@@ -140,10 +168,13 @@ export function guess(rows: string[][]): Guess {
       amount: find(row, NAMES.amount),
       out: find(row, NAMES.out),
       in: find(row, NAMES.in),
+      account: find(row, NAMES.account),
     }
     if (columns.day !== NONE && isWhole(columns)) {
       // One that has both is best read by the one with a sign.
       if (columns.amount !== NONE) columns.out = columns.in = NONE
+      // Only where the accounts are listed first: elsewhere it may be of who was paid.
+      if (listed(rows.slice(0, index)).size === 0) columns.account = NONE
       return { columns, skip: index + 1 }
     }
   }
@@ -164,7 +195,7 @@ export function guess(rows: string[][]): Guess {
   const description = all
     .filter((at) => at !== day && share(at, (cell) => /\p{L}{2}/u.test(cell)) > 0.5)
     .reduce((best, at) => (best === NONE || long(at) > long(best) ? at : best), NONE)
-  return { columns: { day, description, amount, out: NONE, in: NONE }, skip }
+  return { columns: { day, description, amount, out: NONE, in: NONE, account: NONE }, skip }
 }
 
 /** The 11 digits of a number in a Norwegian bank, as of "1234.56.78903", if `text` is one. */
@@ -180,30 +211,72 @@ export function readBankNumber(text: string): string | undefined {
 export const writeBankNumber = (number: string) =>
   number.replace(/^(\d{4})(\d{2})(\d{5})$/, '$1.$2.$3')
 
-/** What a file has of its account before the transactions, as that of DNB Bedrift. */
-export function readAccount(
-  rows: string[][],
-  skip: number,
-  lines: BankFileLine[],
-): { number?: string; balance?: { day: string; amount: number } } {
-  const below = (name: RegExp): string => {
-    for (const [index, row] of rows.slice(0, Math.max(0, skip - 1)).entries()) {
-      const at = row.findIndex((cell) => name.test(cell.toLowerCase()))
-      if (at !== NONE) return rows[index + 1]?.[at] ?? ''
-    }
-    return ''
+/** What a file has of one account. */
+export interface FilePart {
+  /** Its number and name in the bank, if the file tells. */
+  number?: string
+  name?: string
+  lines: BankFileLine[]
+  /** What there is after the last of `lines`. */
+  balance?: { day: string; amount: number }
+}
+
+export const lastDay = (lines: BankFileLine[]): string =>
+  lines.reduce((last, line) => (line.day > last ? line.day : last), '')
+
+export interface Parts {
+  parts: FilePart[]
+  /** Whether the file is of several accounts, also if only one of them has transactions. */
+  several: boolean
+  /** Whether it does not tell which of them each line is on, so that there are no parts. */
+  mixed: boolean
+  /** Whether the file says that more or less went in and out. */
+  apart: boolean
+}
+
+/**
+ * `lines` by the account they are on, with what the file has of the accounts before them, as that
+ * of DNB Bedrift.
+ */
+export function readParts(rows: string[][], skip: number, lines: BankFileLine[]): Parts {
+  const top = rows.slice(0, Math.max(0, skip - 1))
+  const sum = (name: RegExp) => {
+    const found = findCell(top, name)
+    return found && readAmount(rows[found.index + 1]?.[found.at] ?? '')
   }
-  const number = readBankNumber(below(/^konto(nummer)?$/))
-  const opening = readAmount(below(/^inngående saldo/))
-  const into = readAmount(below(/^sum inn\b/))
-  const out = readAmount(below(/^sum ut\b/))
-  const day = lines.reduce((last, line) => (line.day > last ? line.day : last), '')
-  const told = { ...(number ? { number } : {}) }
-  if (!day || opening === undefined || into === undefined || out === undefined) return told
+
+  const names = listed(top)
+  const several = names.size > 1
+  // Not one of them is guessed.
+  if (several && lines.some(({ number }) => number === undefined)) {
+    return { parts: [], several, mixed: true, apart: false }
+  }
+  const only = names.size === 1 ? [...names.keys()][0] : undefined
+  const byNumber = new Map<string, BankFileLine[]>()
+  for (const line of lines) {
+    const number = line.number ?? only ?? ''
+    const its = byNumber.get(number)
+    if (its) its.push(line)
+    else byNumber.set(number, [line])
+  }
+  const parts = [...byNumber].map(([number, its]): FilePart => {
+    const name = names.get(number)
+    return { ...(number ? { number } : {}), ...(name ? { name } : {}), lines: its }
+  })
+
+  const opening = sum(/^inngående saldo/)
+  const into = sum(/^sum inn\b/)
+  const out = sum(/^sum ut\b/)
+  if (into === undefined || out === undefined)
+    return { parts, several: several || parts.length > 1, mixed: false, apart: false }
   const moved = into - Math.abs(out)
-  // Only if all that it sums up is read.
-  if (lines.reduce((sum, { amount }) => sum + amount, 0) !== moved) return told
-  return { ...told, balance: { day, amount: opening + moved } }
+  const apart = lines.reduce((total, { amount }) => total + amount, 0) !== moved
+  const [part] = parts
+  // Only if all that it sums up is read, and is of one account.
+  if (part && parts.length === 1 && names.size <= 1 && opening !== undefined && !apart) {
+    part.balance = { day: lastDay(lines), amount: opening + moved }
+  }
+  return { parts, several: several || parts.length > 1, mixed: false, apart }
 }
 
 /** Whether lines can be read by `columns`. */
@@ -237,8 +310,11 @@ export function readLines(
         amount = (into ?? 0) - Math.abs(out ?? 0)
       }
     }
-    if (day && description && amount) lines.push({ day, description, amount })
-    else unread.push(row)
+    const number = columns.account === NONE ? undefined : readBankNumber(cell(columns.account))
+    const known = columns.account === NONE || number !== undefined
+    if (day && description && amount && known) {
+      lines.push({ day, description, amount, ...(number ? { number } : {}) })
+    } else unread.push(row)
   }
   return { lines, unread }
 }

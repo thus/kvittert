@@ -12,7 +12,7 @@ impl Books<'_> {
             .iter()
             .map(|(day, text, amount)| json!({"day": day, "description": text, "amount": amount}))
             .collect();
-        let new = json!({"account": self.bank, "file": "dnb.csv", "lines": lines});
+        let new = json!({"file": "dnb.csv", "accounts": [{"account": self.bank, "lines": lines}]});
         self.post("bank", new).await
     }
 
@@ -220,7 +220,7 @@ async fn nothing_is_of_another_organization() {
         books
             .post(
                 "bank",
-                json!({"account": theirs, "file": "a.csv", "lines": [line]}),
+                json!({"file": "a.csv", "accounts": [{"account": theirs, "lines": [line]}]}),
             )
             .await
             .refused(422, "unknown");
@@ -234,8 +234,8 @@ async fn a_file_tells_the_number_and_balance_of_its_account() {
         let books = Books::new(app).await;
         let send = async |account: &str, number: &str, balance: Value| {
             let line = json!({"day": "2026-10-09", "description": "Kiwi", "amount": -75});
-            let new = json!({"account": account, "file": "dnb.csv", "number": number,
-                             "balance": balance, "lines": [line]});
+            let new = json!({"file": "dnb.csv", "accounts": [{"account": account, "number": number,
+                             "balance": balance, "lines": [line]}]});
             books.post("bank", new).await
         };
         let balance = |day: &str, amount: i64| json!({"day": day, "amount": amount});
@@ -299,6 +299,71 @@ async fn a_file_tells_the_number_and_balance_of_its_account() {
 }
 
 #[tokio::test]
+async fn a_file_of_several_accounts_is_added_in_whole_or_not_at_all() {
+    with_app(async |app| {
+        let books = Books::new(app).await;
+        let club = json!({"number": 1931, "kind": "bank", "name": "Klubb", "opening": 0});
+        let club = books.post("accounts", club).await.ok().json();
+        let club = club["id"].as_str().unwrap();
+        let send = async |numbers: [&str; 2], accounts: [&str; 2], balance: Value| {
+            let part = |at: usize, amount: i64| {
+                let line = json!({"day": "2026-10-09", "description": "Kiwi", "amount": amount});
+                json!({"account": accounts[at], "number": numbers[at], "lines": [line],
+                       "balance": balance, "written": true})
+            };
+            let new = json!({"file": "dnb.csv", "accounts": [part(0, -75), part(1, 900)]});
+            books.post("bank", new).await
+        };
+        let bank = &*books.bank;
+        let numbers = ["12345678903", "12345678911"];
+        // The other one is refused, so none is added, nor any number kept.
+        send(["12345678903", "12345678903"], [bank, club], Value::Null)
+            .await
+            .refused(422, "other_account");
+        send(numbers, [bank, bank], Value::Null)
+            .await
+            .refused(422, "other_account");
+        assert_eq!(books.get("bank").await["lines"], json!([]));
+        assert_eq!(
+            books.get("books").await["accounts"][0]["bankNumber"],
+            Value::Null
+        );
+        let empty = json!({"file": "dnb.csv", "accounts": []});
+        books
+            .post("bank", empty)
+            .await
+            .refused(422, "too_many_lines");
+
+        let told = send(numbers, [bank, club], Value::Null).await.ok().json();
+        assert_eq!((&told["added"], &told["known"]), (&json!(2), &json!(0)));
+        let there = books.get("bank").await;
+        let amount_on = |account: &str| {
+            let lines = there["lines"].as_array().unwrap();
+            let found = lines.iter().find(|line| line["account"] == account);
+            found.unwrap()["amount"].clone()
+        };
+        assert_eq!((amount_on(bank), amount_on(club)), (json!(-75), json!(900)));
+        let known = books.get("books").await["accounts"].clone();
+        assert_eq!(known[0]["bankNumber"], numbers[0]);
+        assert_eq!(known[1]["bankNumber"], numbers[1]);
+
+        // A balance that someone wrote wrong is written anew, also with
+        // nothing else that is new.
+        for amount in [800, 900, 900] {
+            let balance = json!({"day": "2026-10-09", "amount": amount});
+            let told = send(numbers, [bank, club], balance.clone()).await;
+            assert_eq!(told.ok().json()["known"], 2);
+            let imports = books.get("bank").await["imports"].clone();
+            assert_eq!(imports[0]["balance"], balance);
+        }
+        // One for each account the first time, and for each balance.
+        let imports = books.get("bank").await["imports"].clone();
+        assert_eq!(imports.as_array().unwrap().len(), 6);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_transfer_is_confirmed_once_for_both_accounts() {
     with_app(async |app| {
         let books = Books::new(app).await;
@@ -312,7 +377,8 @@ async fn a_transfer_is_confirmed_once_for_both_accounts() {
             (&*books.bank, "2026-10-11", 500),
         ] {
             let line = json!({"day": day, "description": "Flyttet", "amount": amount});
-            let new = json!({"account": account, "file": "dnb.csv", "lines": [line]});
+            let new =
+                json!({"file": "dnb.csv", "accounts": [{"account": account, "lines": [line]}]});
             books.post("bank", new).await.ok();
             let known = books.lines().await;
             let new = known.into_iter().find(|(id, _)| !lines.contains(id));

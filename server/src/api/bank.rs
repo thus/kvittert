@@ -1,7 +1,10 @@
 //! Transactions from the bank's files, which the browser reads, and what
 //! records each.
 
-use std::collections::HashMap;
+use std::{
+    collections::{HashMap, HashSet},
+    ops::RangeInclusive,
+};
 
 use axum::{
     Router,
@@ -120,13 +123,22 @@ async fn show(State(state): State<AppState>, by: Member) -> Result<Json<Bank>> {
 
 #[derive(Deserialize)]
 struct NewImport {
-    account: Uuid,
     /// The name of the file.
     file: String,
+    /// What it has of each account.
+    accounts: Vec<OfAccount>,
+}
+
+#[derive(Deserialize)]
+struct OfAccount {
+    account: Uuid,
     /// The number of the account in the bank, if the file has it.
     number: Option<String>,
-    /// What there is after the last of `lines`, if the file tells.
+    /// What there is after the last of `lines`, if one knows.
     balance: Option<Balance>,
+    /// Whether someone wrote `balance`, and the file does not tell.
+    #[serde(default)]
+    written: bool,
     lines: Vec<NewLine>,
 }
 
@@ -150,14 +162,57 @@ struct Imported {
 
 /// Adds the lines that are not there. They have no ID, but as many as are
 /// alike in the file are alike in the bank, so that files may overlap, and
-/// the same one be sent again.
+/// the same one be sent again. A file of several accounts is added in whole
+/// or not at all.
 async fn import(
     State(state): State<AppState>,
     by: Treasurer,
     Json(new): Json<NewImport>,
 ) -> Result<(StatusCode, Json<Imported>)> {
     let file = line("file", &new.file, 200)?;
-    if new.lines.is_empty() || new.lines.len() > MAX_LINES {
+    let count: usize = new.accounts.iter().map(|each| each.lines.len()).sum();
+    if count > MAX_LINES || new.accounts.is_empty() {
+        return Err(Error::invalid("lines", "too_many_lines"));
+    }
+    let mut accounts = HashSet::new();
+    if !new
+        .accounts
+        .iter()
+        .all(|each| accounts.insert(each.account))
+    {
+        return Err(Error::invalid("account", "other_account"));
+    }
+    let parts = new
+        .accounts
+        .into_iter()
+        .map(check)
+        .collect::<Result<Vec<_>>>()?;
+    let mut tx = begin(&state, &by).await?;
+    let (begins, today): (Date, Date) = sqlx::query_as(
+        "select begins, (now() at time zone 'Europe/Oslo')::date from organizations where id = $1",
+    )
+    .bind(by.organization)
+    .fetch_one(&mut *tx)
+    .await?;
+    let mut all = Imported::default();
+    let mut status = StatusCode::OK;
+    for part in parts {
+        let (outcome, kept) = add(&mut tx, &by, &file, begins..=today, part).await?;
+        all.added += outcome.added;
+        all.known += outcome.known;
+        all.early += outcome.early;
+        all.later += outcome.later;
+        if kept {
+            status = StatusCode::CREATED;
+        }
+    }
+    tx.commit().await?;
+    Ok((status, Json(all)))
+}
+
+/// `new` as it is kept, if it makes sense by itself.
+fn check(new: OfAccount) -> Result<OfAccount> {
+    if new.lines.is_empty() {
         return Err(Error::invalid("lines", "too_many_lines"));
     }
     if new
@@ -177,40 +232,50 @@ async fn import(
             ..new
         });
     }
-    let mut tx = begin(&state, &by).await?;
-    check_account(&mut tx, by.organization, new.account).await?;
-    let given = match number {
-        Some(number) => know_number(&mut tx, &by, new.account, number).await?,
+    Ok(OfAccount {
+        number,
+        lines,
+        ..new
+    })
+}
+
+/// Adds what `file` has of one account, and tells whether there was anything
+/// to keep.
+async fn add(
+    tx: &mut PgConnection,
+    by: &Treasurer,
+    file: &str,
+    days: RangeInclusive<Date>,
+    new: OfAccount,
+) -> Result<(Imported, bool)> {
+    check_account(tx, by.organization, new.account).await?;
+    let given = match new.number {
+        Some(number) => know_number(tx, by, new.account, number).await?,
         None => None,
     };
-    let (begins, today): (Date, Date) = sqlx::query_as(
-        "select begins, (now() at time zone 'Europe/Oslo')::date from organizations where id = $1",
-    )
-    .bind(by.organization)
-    .fetch_one(&mut *tx)
-    .await?;
+    let mut lines = new.lines;
     let mut outcome = Imported {
-        early: lines.iter().filter(|line| line.day < begins).count(),
-        later: lines.iter().filter(|line| line.day > today).count(),
+        early: lines.iter().filter(|line| line.day < *days.start()).count(),
+        later: lines.iter().filter(|line| line.day > *days.end()).count(),
         ..Imported::default()
     };
-    lines.retain(|line| (begins..=today).contains(&line.day));
+    lines.retain(|line| days.contains(&line.day));
     let before = lines.len();
-    retain_new(&mut tx, new.account, &mut lines).await?;
+    retain_new(tx, new.account, &mut lines).await?;
     outcome.added = lines.len();
     outcome.known = before - lines.len();
+    // What someone writes takes the place of what was there.
+    let old = lines.is_empty() && !new.written;
     let balance = match new.balance {
         Some(balance)
-            if (begins..=today).contains(&balance.day)
-                && !is_told(&mut tx, new.account, balance, lines.is_empty()).await? =>
+            if days.contains(&balance.day) && !is_told(tx, new.account, balance, old).await? =>
         {
             Some(balance)
         }
         _ => None,
     };
     if lines.is_empty() && balance.is_none() {
-        tx.commit().await?;
-        return Ok((StatusCode::OK, Json(outcome)));
+        return Ok((outcome, false));
     }
 
     let id: Uuid = sqlx::query_scalar(
@@ -220,7 +285,7 @@ async fn import(
     )
     .bind(by.organization)
     .bind(new.account)
-    .bind(&file)
+    .bind(file)
     .bind(by.id)
     .bind(balance.map(|balance| balance.amount))
     .bind(balance.map(|balance| balance.day))
@@ -248,9 +313,8 @@ async fn import(
     .execute(&mut *tx)
     .await?;
     let detail = json!({ "id": id, "account": new.account, "file": file, "lines": outcome.added });
-    changes::add(&mut tx, by.organization, by.id, Kind::BankImported, detail).await?;
-    tx.commit().await?;
-    Ok((StatusCode::CREATED, Json(outcome)))
+    changes::add(tx, by.organization, by.id, Kind::BankImported, detail).await?;
+    Ok((outcome, true))
 }
 
 /// Keeps `number` as that of `account`, unless it has another, or another has
