@@ -81,6 +81,8 @@ export const en: Text = {
     receipt_gone: 'A receipt no longer exists. Remove it, and add it again.',
     not_a_receipt: 'The file is neither PDF, JPEG, PNG nor WebP.',
     too_much_to_save: 'The receipts are too large to be in one file.',
+    wording_changed:
+      'Someone has changed the text of the entry since you opened it. Open it again, and try once more.',
     changed_meanwhile: 'Someone is recording right now. Try again in a while.',
     too_large: 'The file is too large. It can be up to 20 MB.',
     too_many: 'There are too many. An entry can have up to 20 receipts and 50 parts.',
@@ -207,7 +209,8 @@ export const en: Text = {
     isReversed: 'Reversed',
     isCorrected: 'Corrected',
     correctTitle: (id) => `Correct ${id}`,
-    correctText: (id) => `${id} stays, but is reversed. What you save here gets a new ID.`,
+    correctText: (id) =>
+      `If you change only text, ${id} keeps its ID. Anything else reverses it, and what you save here gets a new ID.`,
     kind: 'What is it?',
     receipts: 'Receipts',
     receiptsHint: 'PDF or picture. You can also drop files here, or paste a picture.',
@@ -271,6 +274,13 @@ export const en: Text = {
     correctedBy: 'Corrected by',
     reason: 'Reason',
     correct: 'Correct',
+    reword: 'Change text',
+    rewordTitle: (id) => `Change the text of ${id}`,
+    rewordText: 'The ID and the amounts stay the same. What it said is still shown on the entry.',
+    reworded: (who, when, was) => `The text was changed by ${who} ${when}. Before: ${was}`,
+    said: (text) => `“${text}”`,
+    notSaid: 'not given',
+    lacked: 'No receipt',
     reverse: 'Reverse',
     reverseTitle: (id) => `Reverse ${id}?`,
     reverseText:

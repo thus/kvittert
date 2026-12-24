@@ -170,6 +170,13 @@ async fn nothing_of_a_closed_year_changes() {
             .post(&undo_old, undo.clone())
             .await
             .refused(409, "year_closed");
+        let wording = format!("{}/entries/{old}/wording", books.path);
+        let was = books.get(&format!("entries/{old}")).await;
+        let words =
+            json!({"description": "Is", "party": null, "noReceipt": "Borte", "was": was});
+        app.put(&books.kari, &wording, words.clone())
+            .await
+            .refused(409, "year_closed");
         let new = books.spend("2025-08-01", 100).await;
         books
             .post("entries", with(late, "corrects", json!(new)))
@@ -221,6 +228,7 @@ async fn nothing_of_a_closed_year_changes() {
 
         // Until it is opened.
         books.open(2024).await.ok();
+        app.put(&books.kari, &wording, words).await.ok();
         books.post(&undo_old, undo).await.ok();
     })
     .await;
@@ -468,6 +476,7 @@ async fn the_database_keeps_closed_years_too() {
             "insert into entries (id, organization_id, number, kind, day, description, created_by)
              select gen_random_uuid(), organization_id, 99, kind, day, 'Sent', created_by
              from entries",
+            "update entries set description = 'Is'",
             "update accounts set opening = 5 where kind = 'bank'",
             "delete from accounts where kind = 'bank'",
         ] {

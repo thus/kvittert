@@ -28,6 +28,7 @@ pub(crate) enum Kind {
     ActivityDeleted,
     EntryPosted,
     EntryReversed,
+    EntryReworded,
     ReceiptsAdded,
     BankImported,
     BankImportUndone,

@@ -80,6 +80,8 @@ export const nb = {
     receipt_gone: 'En kvittering finnes ikke lenger. Fjern den, og legg den ved på nytt.',
     not_a_receipt: 'Filen er verken PDF, JPEG, PNG eller WebP.',
     too_much_to_save: 'Kvitteringene er for store til å samles i én fil.',
+    wording_changed:
+      'Noen har endret teksten på bilaget etter at du åpnet det. Åpne det på nytt, og prøv igjen.',
     changed_meanwhile: 'Noen fører i regnskapet akkurat nå. Prøv igjen om litt.',
     too_large: 'Filen er for stor. Den kan være på inntil 20 MB.',
     too_many: 'Det er for mange. Et bilag kan ha inntil 20 kvitteringer og 50 deler.',
@@ -208,7 +210,7 @@ export const nb = {
     isCorrected: 'Rettet',
     correctTitle: (id: string) => `Rett ${id}`,
     correctText: (id: string) =>
-      `${id} blir stående, men nulles ut. Det du lagrer her, får en ny ID.`,
+      `Endrer du bare tekst, beholder ${id} ID-en. Endrer du noe annet, nulles det ut, og det du lagrer her, får en ny ID.`,
     kind: 'Hva gjelder det?',
     receipts: 'Kvitteringer',
     receiptsHint: 'PDF eller bilde. Du kan også slippe filer her eller lime inn et bilde.',
@@ -273,6 +275,14 @@ export const nb = {
     correctedBy: 'Rettet av',
     reason: 'Grunn',
     correct: 'Rett',
+    reword: 'Endre tekst',
+    rewordTitle: (id: string) => `Endre teksten på ${id}`,
+    rewordText: 'ID-en og beløpene blir som før. Det som sto, vises fortsatt på bilaget.',
+    reworded: (who: string, when: string, was: string) =>
+      `Teksten ble endret av ${who} ${when}. Før: ${was}`,
+    said: (text: string) => `«${text}»`,
+    notSaid: 'ikke oppgitt',
+    lacked: 'Mangler kvittering',
     reverse: 'Null ut bilaget',
     reverseTitle: (id: string) => `Nulle ut ${id}?`,
     reverseText:

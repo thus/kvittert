@@ -12,6 +12,7 @@ import {
   NEW_KINDS,
   numbered,
   usePath,
+  wordingOf,
   type Entry,
   type NewKind,
   type Receipt,
@@ -30,7 +31,8 @@ import { useAction, useLoad } from '../useLoad'
 import NotFoundView from './NotFoundView.vue'
 
 /**
- * Records an entry; or, with `wrongId`, what that one should have been. The address can say of what
+ * Records an entry; or, with `wrongId`, what that one should have been, unless only its wording is
+ * changed. The address can say of what
  * `kind`, for which `activity`, and which transaction of the bank (`line`) it is.
  */
 const { wrongId = '' } = defineProps<{ wrongId?: string }>()
@@ -130,6 +132,25 @@ const written = ({ parts, ...rest }: Draft) =>
     parts.map(({ amount, category, activity }) => [amount, category, activity]),
   ])
 
+/** All but the wording: with the same, what is corrected needs no other entry. */
+const figures = (of: Draft) =>
+  JSON.stringify([
+    [of.kind, of.day, of.account],
+    of.kind === 'transfer' && [of.to, parseAmount(of.arrived)],
+    of.parts.map(({ amount, category, activity }) => [parseAmount(amount), category, activity]),
+    of.receipts.map((receipt) => receipt.id),
+  ])
+const figuresWere = ref('')
+/** Whether another entry was sent, and may be recorded though the answer never came. */
+const maybeMade = ref(false)
+const onlyWording = computed(
+  () =>
+    !maybeMade.value &&
+    !!wrong.value &&
+    !!draft.value &&
+    figures(draft.value) === figuresWere.value,
+)
+
 const byLatest = computed(() => [...(entries.value ?? [])].sort((a, b) => b.number - a.number))
 /** The accounts that one of `kind` was of the last time, if money can still be there. */
 function usual(kind: NewKind): { account: string; to: string } {
@@ -190,6 +211,7 @@ watch(
     }
     if (!from && draft.value.kind === 'transfer') toTransfer(draft.value)
     began = written(draft.value)
+    figuresWere.value = figures(draft.value)
   },
   { immediate: true },
 )
@@ -333,6 +355,8 @@ async function save() {
   if (busy.value) return
   discarded = false
   const outcome = { complete: false }
+  /** Which entry it then is. */
+  const shown = { id: made as string }
   const ok = await run(async () => {
     // A receipt that did not come is told of where it was chosen.
     if (!(await receiptField.value?.settled())) return
@@ -342,13 +366,16 @@ async function save() {
     const now = draft.value
     if (!now || Object.keys(wrongs.value).length > 0) return
     const sent = written(now)
-    const body = {
-      id: made,
-      kind: now.kind,
-      day: now.day,
+    const wording = {
       description: now.description.trim() || transferText(now),
       party: transfers.value ? null : now.party,
       noReceipt: now.lacks ? now.noReceipt : '',
+    }
+    const body = {
+      ...wording,
+      id: made,
+      kind: now.kind,
+      day: now.day,
       account: now.account,
       to: transfers.value ? now.to : null,
       amount: transfers.value ? parseAmount(now.arrived) : null,
@@ -363,8 +390,22 @@ async function save() {
     }
     sending.value = true
     try {
-      const recorded = await api.post<{ id: string }>(`${path}/entries`, body)
-      noteRecorded(recorded.id)
+      if (wrong.value && onlyWording.value) {
+        shown.id = wrongId
+        const was = wordingOf(wrong.value)
+        await api.put(`${path}/entries/${wrongId}/wording`, { ...wording, was })
+      } else {
+        shown.id = made
+        maybeMade.value = true
+        const recorded = await api.post<{ id: string }>(`${path}/entries`, body)
+        noteRecorded(recorded.id)
+      }
+    } catch (thrown) {
+      // Refused, so that there is none.
+      if (thrown instanceof ApiError && thrown.status > 0 && thrown.status < 500) {
+        maybeMade.value = thrown.code === 'already_recorded'
+      }
+      throw thrown
     } finally {
       sending.value = false
     }
@@ -375,7 +416,7 @@ async function save() {
   if (outcome.complete) {
     await answered()
     // Back to the rest of those from the bank.
-    await router.replace(line.value ? '/bank' : `/entries/${made}`)
+    await router.replace(line.value ? '/bank' : `/entries/${shown.id}`)
     return
   }
   await nextTick()
@@ -431,7 +472,7 @@ watchEffect(() => {
     </p>
     <form ref="form" class="sheet stack" novalidate @submit.prevent="save">
       <p v-if="error" class="notice bad" role="alert">
-        {{ uncertain ? t.entry.uncertain : errorText(error) }}
+        {{ uncertain && maybeMade ? t.entry.uncertain : errorText(error) }}
         <a
           v-if="code === 'already_recorded'"
           :href="router.resolve(`/entries/${made}`).href"

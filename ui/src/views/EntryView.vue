@@ -21,6 +21,7 @@ import PayDialog from '../components/PayDialog.vue'
 import ReceiptField from '../components/ReceiptField.vue'
 import ReceiptList from '../components/ReceiptList.vue'
 import ReverseDialog from '../components/ReverseDialog.vue'
+import WordingDialog from '../components/WordingDialog.vue'
 import { followFocus } from '../focus'
 import { formatAmount } from '../money'
 import { takeRecorded } from '../recorded'
@@ -30,7 +31,7 @@ import { errorText, formatDay, formatMoment, t } from '../text'
 import { answered, useUnsaved } from '../unsaved'
 import { useAction, useLoad } from '../useLoad'
 
-/** An entry, which can be corrected or reversed, but not changed. */
+/** An entry, which can be corrected or reversed. Only its wording is changed. */
 const { id: entryId } = defineProps<{ id: string }>()
 const treasurer = useOrganization()?.treasurer === true
 const path = `${usePath()}/entries/${encodeURIComponent(entryId)}`
@@ -50,6 +51,7 @@ const recorded = takeRecorded() === entryId
 const told = ref<() => string>()
 const reversing = ref(false)
 const paying = ref(false)
+const rewording = ref(false)
 const main = useTemplateRef<HTMLElement>('main')
 
 const name = computed(() => (books.value && entry.value ? idOf(books.value, entry.value) : ''))
@@ -87,6 +89,23 @@ const links = computed(() => {
     ...about.settles.map((outlay): [string, Reference] => [t.entry.paysFor, outlay]),
   ]
   return all.flatMap(([label, to]) => (to ? [{ label, to }] : []))
+})
+
+/** What it said each time before that was changed, of what was. */
+const rewordings = computed(() => {
+  const about = entry.value
+  if (!about) return []
+  const { said, notSaid, lacked } = t.entry
+  const quoted = (text: string | null) => (text === null ? notSaid : said(text))
+  return about.rewordings.map(({ by, at, was }, index) => {
+    const then = about.rewordings[index - 1]?.was ?? about
+    const all = [
+      was.description !== then.description && said(was.description),
+      was.party !== then.party && `${partyLabel.value}: ${quoted(was.party)}`,
+      was.noReceipt !== then.noReceipt && `${lacked}: ${quoted(was.noReceipt)}`,
+    ].filter(Boolean)
+    return t.entry.reworded(by, formatMoment(at), all.join(', '))
+  })
 })
 
 async function copy() {
@@ -202,6 +221,7 @@ async function reversed() {
           class="btn"
           >{{ t.entry.correct }}</RouterLink
         >
+        <button type="button" class="btn" @click="rewording = true">{{ t.entry.reword }}</button>
         <button v-if="reversible" type="button" class="btn" @click="reversing = true">
           {{ t.entry.reverse }}
         </button>
@@ -286,6 +306,9 @@ async function reversed() {
       <p class="small quiet">
         {{ t.entry.recorded(entry.recordedBy, formatMoment(entry.recordedAt)) }}
       </p>
+      <p v-for="(text, index) in rewordings" :key="index" class="small quiet reworded">
+        {{ text }}
+      </p>
     </section>
 
     <section
@@ -316,6 +339,14 @@ async function reversed() {
       @paid="paid"
       @close="paying = false"
     />
+    <WordingDialog
+      v-if="rewording"
+      :books="books"
+      :entry="entry"
+      :party-label="partyLabel"
+      @reworded="reload"
+      @close="rewording = false"
+    />
     <ReverseDialog
       v-if="reversing"
       :books="books"
@@ -338,7 +369,8 @@ dt {
   font-size: 13px;
 }
 
-dd {
+dd,
+.reworded {
   overflow-wrap: anywhere;
 }
 

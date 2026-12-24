@@ -119,14 +119,24 @@ export type EntryKind = Direction | 'outlay' | 'payment' | 'transfer' | 'reversa
 export type NewKind = Exclude<EntryKind, 'payment' | 'reversal'>
 export const NEW_KINDS: readonly NewKind[] = ['outlay', 'expense', 'income', 'transfer']
 
-export interface Entry {
+/** What is said of an entry, which can change without another entry. */
+export interface Wording {
+  description: string
+  party: string | null
+  noReceipt: string | null
+}
+
+export const wordingOf = ({ description, party, noReceipt }: Wording): Wording => ({
+  description,
+  party,
+  noReceipt,
+})
+
+export interface Entry extends Wording {
   id: string
   number: number
   kind: EntryKind
   day: string
-  description: string
-  party: string | null
-  noReceipt: string | null
   reason: string | null
   /** Where the money was or came; nowhere for an outlay. */
   account: string | null
@@ -149,6 +159,8 @@ export interface Entry {
   paidBy: (Reference & { day: string; account: string }) | null
   /** The transactions of the bank that it records. */
   bankLines: string[]
+  /** What it said before, the latest first. */
+  rewordings: { by: string; at: string; was: Wording }[]
   recordedBy: string
   recordedAt: string
 }

@@ -74,6 +74,7 @@ export function entry(number: number, kind: 'outlay' | 'expense' | 'income', tot
     settles: [],
     paidBy: null,
     bankLines: [],
+    rewordings: [],
     recordedBy: 'Kari',
     recordedAt: '2026-10-09T10:00:00Z',
   }

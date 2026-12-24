@@ -410,3 +410,69 @@ test('makes what is chosen only when asked to, and records nothing meanwhile', a
   await expect(page.getByRole('main').getByText(/Pynt/).first()).toBeVisible()
   await expect(page.getByRole('main').getByText(/Leie/)).toHaveCount(0)
 })
+
+test('changes the text of an entry, which stays the same one', async ({ page }) => {
+  const { id, make } = await withNew(page)
+  const bank = await make('accounts', { number: 1920, kind: 'bank', name: 'Drift', opening: 0 })
+  const food = await make('categories', { number: 4010, kind: 'expense', name: 'Mat' })
+  const entry = await make('entries', {
+    ...{ id: crypto.randomUUID(), kind: 'outlay', day: '2026-10-01', description: 'Kafe' },
+    ...{ party: 'Marthe', noReceipt: 'Borte', account: bank, receipts: [] },
+    lines: [{ category: food, activity: null, amount: 9_900 }],
+  })
+  const main = page.getByRole('main')
+  const dialog = page.getByRole('dialog')
+  await page.goto(`/${id}/entries/${entry}`)
+  await page.getByRole('button', { name: 'Endre tekst' }).click()
+  await expect(dialog.getByLabel('Hva var det?')).toBeFocused()
+  await dialog.getByLabel('Hva var det?').fill('Kaffe')
+  await dialog.getByLabel('Lagt ut av').fill(' ')
+  await dialog.getByRole('button', { name: 'Lagre' }).click()
+  await expect(dialog.getByLabel('Lagt ut av')).toBeFocused()
+  await expect(dialog.getByLabel('Lagt ut av')).toHaveAccessibleDescription('Skriv hvem som la ut.')
+  await expectSound(page)
+  await dialog.getByLabel('Lagt ut av').fill('Marte Lunde')
+  await dialog.getByRole('button', { name: 'Lagre' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole('heading', { level: 1, name: 'Kaffe' })).toBeVisible()
+  await expect(main.getByText(/^Teksten ble endret av Tone Two/)).toContainText(
+    'Før: «Kafe», Lagt ut av: «Marthe»',
+  )
+  await expectSound(page)
+
+  // So it does where one corrects, until one changes more than that.
+  const correct = page.getByRole('link', { name: 'Rett', exact: true })
+  await correct.click()
+  await page.getByLabel('Hva var det?').fill('Kaffe og te')
+  await page.getByLabel('Beløp').fill('99')
+  await expectSound(page)
+  await page.getByRole('button', { name: 'Lagre rettelsen' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Kaffe og te' })).toBeVisible()
+  await expect(page).toHaveURL(`/${id}/entries/${entry}`)
+  await expect(main.getByText(/^Teksten ble endret/)).toHaveCount(2)
+  await correct.click()
+  await page.getByLabel('Hva var det?').fill('Te')
+  await page.getByLabel('Beløp').fill('98')
+  // The answer is lost. It is not taken for a change of text as the amount is set back.
+  await page.route('**/entries', async (route) => {
+    if (route.request().method() !== 'POST') {
+      await route.continue()
+      return
+    }
+    await route.fetch()
+    await route.abort()
+  })
+  const save = page.getByRole('button', { name: 'Lagre rettelsen' })
+  await save.click()
+  await expect(main.getByRole('alert')).toContainText('ikke sikkert om bilaget ble ført')
+  await page.unroute('**/entries')
+  await page.getByLabel('Beløp').fill('99')
+  await expect(main.getByRole('alert')).toContainText('ikke sikkert om bilaget ble ført')
+  await save.click()
+  await expect(main.getByRole('link', { name: 'Åpne det som er ført' })).toBeVisible()
+  await page.getByLabel('Beløp').fill('98')
+  await save.click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Te', exact: true })).toBeVisible()
+  await expect(main.getByText('Retter', { exact: true })).toBeVisible()
+  await expect(main.getByText(/^Teksten ble endret/)).toHaveCount(0)
+})

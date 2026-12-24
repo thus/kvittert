@@ -39,6 +39,7 @@ fn changes(path: &str) -> Vec<(Method, String)> {
         (Method::POST, "entries".to_owned()),
         (Method::POST, format!("entries/{id}/reversal")),
         (Method::POST, format!("entries/{id}/receipts")),
+        (Method::PUT, format!("entries/{id}/wording")),
         (Method::POST, "receipts?name=a.pdf".to_owned()),
         (Method::POST, "payments".to_owned()),
         (Method::POST, "bank".to_owned()),
@@ -535,7 +536,10 @@ async fn what_is_recorded_is_kept_for_good() {
             .await;
         for change in [
             "update entries set day = day - 1",
+            "update entries set number = 7, description = 'x'",
+            "update entries set no_receipt = 'Borte'",
             "delete from entries",
+            "truncate entries cascade",
             "update postings set amount = amount * 2",
             "delete from postings",
             "truncate postings",
@@ -553,6 +557,141 @@ async fn what_is_recorded_is_kept_for_good() {
             assert!(done.is_err(), "{change}");
         }
         assert_eq!(books.balance().await, 99_900);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_wording_changes_and_nothing_else() {
+    with_app(async |app| {
+        let books = Books::new(app).await;
+        let new = with(books.expense(100), "kind", json!("outlay"));
+        let outlay = books.record(new.clone()).await;
+        let path = |id: &str| format!("{}/entries/{id}/wording", books.path);
+        let reword = async |id: &str, wording: [Value; 3]| {
+            let [description, party, why] = wording;
+            let was = books.get(&format!("entries/{id}")).await;
+            let wording = json!({"description": description, "party": party, "noReceipt": why,
+                                 "was": was});
+            app.put(&books.kari, &path(id), wording).await
+        };
+        let all = |text: &str| [json!(text), json!("Liv Dahl"), json!("Mistet")];
+        let entry = async |id: &str| books.get(&format!("entries/{id}")).await;
+        let before = entry(&outlay).await;
+        let year = books.get("reports/2026").await;
+        assert_eq!(before["rewordings"], json!([]));
+
+        for (wording, code) in [
+            ([json!(" "), json!("Liv"), json!("Borte")], "required"),
+            ([json!("Brus"), json!(null), json!("Borte")], "required"),
+            ([json!("Brus"), json!("Liv"), json!(null)], "required"),
+            (all(&"a".repeat(201)), "too_long"),
+        ] {
+            reword(&outlay, wording).await.refused(422, code);
+        }
+        reword(&outlay, all(" Brus og\n pølser ")).await.ok();
+        // The same again is no change.
+        reword(&outlay, all("Brus og pølser")).await.ok();
+        reword(&outlay, all("Brus")).await.ok();
+
+        let mut after = entry(&outlay).await;
+        let was: Vec<Value> = after["rewordings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|each| json!([each["by"], each["was"]]))
+            .collect();
+        assert_eq!(
+            was,
+            [
+                json!(["kari", {"description": "Brus og pølser", "party": "Liv Dahl",
+                                "noReceipt": "Mistet"}]),
+                json!(["kari", {"description": "Pølser", "party": "Liv", "noReceipt": "Borte"}]),
+            ]
+        );
+        assert_eq!(after["description"], "Brus");
+        assert_eq!(after["party"], "Liv Dahl");
+        assert_eq!(after["noReceipt"], "Mistet");
+        for part in ["description", "party", "noReceipt", "rewordings"] {
+            after[part] = before[part].clone();
+        }
+        assert_eq!(after, before);
+        assert_eq!(books.get("reports/2026").await, year);
+        // Sent again as it was recorded, it is not what is there.
+        books
+            .post("entries", new)
+            .await
+            .refused(409, "already_recorded");
+
+        // One with a receipt is not said to have none.
+        let shown = with(books.expense(5), "receipts", json!([books.receipt().await]));
+        let shown = books.record(with(shown, "noReceipt", Value::Null)).await;
+        reword(&shown, [json!("Is"), json!(null), json!("Borte")])
+            .await
+            .ok();
+        let is = entry(&shown).await;
+        assert_eq!(
+            [&is["description"], &is["party"], &is["noReceipt"]],
+            [&json!("Is"), &Value::Null, &Value::Null]
+        );
+
+        // Nor is what another has written meanwhile lost, unless it is the same.
+        let late = |text: &str| {
+            json!({"description": text, "party": null, "noReceipt": null, "was": before})
+        };
+        app.put(&books.kari, &path(&shown), late("Saft"))
+            .await
+            .refused(409, "wording_changed");
+        app.put(&books.kari, &path(&shown), late("Is")).await.ok();
+
+        // What is reversed stays, as does what reversed it.
+        let undo = json!({"id": Uuid::new_v4(), "reason": "Feil"});
+        let undone = books
+            .post(&format!("entries/{outlay}/reversal"), undo)
+            .await;
+        let undone = undone.ok().json()["id"].as_str().unwrap().to_owned();
+        for id in [&outlay, &undone] {
+            reword(id, all("Is")).await.refused(409, "already_reversed");
+        }
+
+        // Nor by the treasurer of another organization.
+        let other = app.another_organization(&books.ada).await;
+        let liv = app.join(&books.ada, &other, "liv", TREASURER).await;
+        app.put(
+            &liv,
+            &format!("{other}/entries/{shown}/wording"),
+            json!({"description": "x", "party": null, "noReceipt": null, "was": is}),
+        )
+        .await
+        .refused(404, "not_found");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_payment_of_many_can_say_more_than_one_may_write() {
+    with_app(async |app| {
+        let books = Books::new(app).await;
+        let mut outlays = Vec::new();
+        for text in ["a", "b"] {
+            let long = with(books.expense(5), "description", json!(text.repeat(150)));
+            outlays.push(books.record(with(long, "kind", json!("outlay"))).await);
+        }
+        let pay = json!({"id": Uuid::new_v4(), "day": "2026-10-20", "account": books.bank,
+                         "outlays": outlays});
+        let paid = books.post("payments", pay).await.ok().json();
+        let paid = paid["id"].as_str().unwrap();
+        let route = format!("entries/{paid}");
+        let was = books.get(&route).await;
+        let path = format!("{}/{route}/wording", books.path);
+        let reword = async |text: &str| {
+            let new = json!({"description": text, "party": "Liv", "noReceipt": null, "was": was});
+            app.put(&books.kari, &path, new).await
+        };
+        let text = "c".repeat(302);
+        reword(&text).await.ok();
+        assert_eq!(books.get(&route).await["description"], json!(text));
+        reword(&"c".repeat(303)).await.refused(422, "too_long");
     })
     .await;
 }

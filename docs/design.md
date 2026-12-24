@@ -24,7 +24,7 @@ In code it is `ledger`: the crate, the image, the database, and the settings, wh
 | Vipps                | An account of its own, as the money reaches the bank some days later                    |
 | Organizations        | Several, each with accounts and people of its own. One is all most people ever see      |
 | When things count    | On the day of the purchase or sale. What is owed to those who paid is a debt until then |
-| History              | What is posted is never changed or deleted, but reversed and recorded again             |
+| History              | Only the wording of an entry changes. Anything else is reversed and recorded again      |
 
 The accounts begin on 1 August 2026, with the balances of that day. What has happened since is recorded
 afterwards, so that the first yearly report is whole.
@@ -95,7 +95,9 @@ Accounts and categories are numbered as in the Norwegian standard chart: 1000 to
 
 ### Correcting
 
-An entry is never changed, which the database refuses. To **correct** one, the treasurer changes a copy of it: the
+Of an entry only the **wording** can change: what it was, who it was with, and why there is no receipt. It keeps
+its ID, tells who changed that, when, and what it said before, and is as fixed as the rest once it is reversed or its year is closed.
+The database refuses any other change. To **correct** anything else, the treasurer changes a copy of it: the
 wrong one is reversed and the right one recorded, together, and the receipts are of both. To **reverse** one is to
 undo it only, with a reason. A reversal is an entry with an ID of its own, on the same day as what it undoes, so
 that nothing is left of it in any year or activity. Receipts can be added to an entry later, but not removed.

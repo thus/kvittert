@@ -1,5 +1,5 @@
-//! What has come in and gone out. An entry is never changed: it is reversed,
-//! and what corrects it is recorded as another. Payments are made in
+//! What has come in and gone out. Of an entry only the wording changes: else
+//! it is reversed, and what corrects it is recorded as another. Payments are made in
 //! payments.rs.
 
 use std::iter;
@@ -8,7 +8,7 @@ use axum::{
     Router,
     extract::State,
     http::StatusCode,
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -44,6 +44,10 @@ pub(super) fn routes() -> Router<AppState> {
         .route(
             "/organizations/{organization}/entries/{entry}/receipts",
             post(add_receipts),
+        )
+        .route(
+            "/organizations/{organization}/entries/{entry}/wording",
+            put(reword),
         )
 }
 
@@ -86,6 +90,8 @@ pub(super) struct Entry {
     paid_by: Option<Sql<Paid>>,
     /// The transactions of the bank that it records.
     bank_lines: Sql<Vec<Uuid>>,
+    /// What it said before, the latest first.
+    rewordings: Sql<Vec<Rewording>>,
     recorded_by: String,
     #[serde(with = "time::serde::rfc3339")]
     recorded_at: OffsetDateTime,
@@ -119,6 +125,24 @@ struct Paid {
     number: i32,
     day: Date,
     account: Uuid,
+}
+
+/// What an entry said until someone changed that.
+#[derive(Deserialize, Serialize)]
+struct Rewording {
+    by: String,
+    #[serde(with = "time::serde::rfc3339")]
+    at: OffsetDateTime,
+    was: Wording,
+}
+
+/// What is said of an entry, which the accounts are not made of.
+#[derive(PartialEq, Eq, Deserialize, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+struct Wording {
+    description: String,
+    party: Option<String>,
+    no_receipt: Option<String>,
 }
 
 /// Entries as they are told, of `organization_id = $1` and what `and` adds.
@@ -162,6 +186,12 @@ pub(super) fn select(and: &str) -> AssertSqlSafe<String> {
                  where s.outlay_id = e.id) as paid_by,
                 (select coalesce(jsonb_agg(b.id order by b.id), '[]')
                  from bank_lines b where b.entry_id = e.id) as bank_lines,
+                (select coalesce(jsonb_agg(jsonb_build_object('by', w.name, 'at', c.at,
+                                                              'was', c.detail -> 'was')
+                                           order by c.id desc), '[]')
+                 from changes c join users w on w.id = c.user_id
+                 where c.kind = 'entry_reworded' and c.detail ->> 'entry' = e.id::text)
+                    as rewordings,
                 u.name as recorded_by, e.created_at as recorded_at
          from entries e
               -- The first is always of an account, and the next is if money was moved.
@@ -794,5 +824,85 @@ async fn add_receipts(
     Json(new): Json<MoreReceipts>,
 ) -> Result<StatusCode> {
     receipts::add(&state, &by, entry, &new.receipts).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct NewWording {
+    #[serde(flatten)]
+    wording: Wording,
+    /// What it is to replace, so that nothing is that one has not seen.
+    was: Wording,
+}
+
+/// Changes what is said of an entry, which leaves the accounts as they are.
+async fn reword(
+    State(state): State<AppState>,
+    by: Treasurer,
+    Path(EntryPath { entry }): Path<EntryPath>,
+    Json(NewWording {
+        wording: new,
+        was: seen,
+    }): Json<NewWording>,
+) -> Result<StatusCode> {
+    let mut tx = begin(&state, &by).await?;
+    let was: Wording = sqlx::query_as(
+        "select description, party, no_receipt from entries where organization_id = $1 and id = $2",
+    )
+    .bind(by.organization)
+    .bind(entry)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(Error::NotFound)?;
+    let (kind, day, reversed): (String, Date, bool) = sqlx::query_as(
+        "select kind, day, exists (select from entries x where x.reverses = e.id)
+         from entries e where id = $1",
+    )
+    .bind(entry)
+    .fetch_one(&mut *tx)
+    .await?;
+    if reversed || kind == "reversal" {
+        return Err(Error::Conflict("already_reversed"));
+    }
+    if years::is_closed(&mut tx, by.organization, day).await? {
+        return Err(Error::Conflict("year_closed"));
+    }
+    let new = Wording {
+        // That of a payment of many outlays may be longer than others.
+        description: line(
+            "description",
+            &new.description,
+            was.description.chars().count().max(200),
+        )?,
+        party: if kind == NewKind::Outlay.name() {
+            let party = new.party.as_deref().unwrap_or_default();
+            Some(line("party", party, 100)?)
+        } else {
+            optional_line("party", new.party.as_deref(), 100)?
+        },
+        // Whether there was a receipt is not a matter of wording.
+        no_receipt: if was.no_receipt.is_some() {
+            let why = new.no_receipt.as_deref().unwrap_or_default();
+            Some(line("noReceipt", why, 200)?)
+        } else {
+            None
+        },
+    };
+    if new == was {
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    if seen != was {
+        return Err(Error::Conflict("wording_changed"));
+    }
+    sqlx::query("update entries set description = $2, party = $3, no_receipt = $4 where id = $1")
+        .bind(entry)
+        .bind(&new.description)
+        .bind(&new.party)
+        .bind(&new.no_receipt)
+        .execute(&mut *tx)
+        .await?;
+    let detail = json!({ "entry": entry, "was": was, "is": new });
+    changes::add(&mut tx, by.organization, by.id, Kind::EntryReworded, detail).await?;
+    tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
