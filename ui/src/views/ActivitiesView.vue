@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, useId, watch, watchEffect } from 'vue'
+import { computed, ref, watch, watchEffect } from 'vue'
 
 import { api } from '../api'
 import { loadBooks, usePath, yearOf, type Activity, years } from '../books'
@@ -17,7 +17,6 @@ import { loadOfYear, useYear } from '../useYear'
 /** What each activity has brought in and cost in a year. */
 const treasurer = useOrganization()?.treasurer === true
 const path = usePath()
-const id = useId()
 const { data: books, error: booksError, reload: reloadBooks } = loadBooks()
 const year = useYear(books)
 const {
@@ -61,7 +60,7 @@ const without = computed(() => sumOf(''))
     :error="failed"
     @retry="(void reloadBooks(), void reload())"
   />
-  <main v-else-if="books && begun" id="main" class="page medium stack" tabindex="-1">
+  <main v-else-if="books && begun" id="main" class="page stack" tabindex="-1">
     <div class="head">
       <h1>{{ t.activities }}</h1>
       <button
@@ -79,7 +78,7 @@ const without = computed(() => sumOf(''))
     <template v-else>
       <YearField v-model="year" :books="books" :years="years(books)" />
       <template v-if="report">
-        <p v-if="shown.length === 0" class="empty">{{ t.activity.noneThisYear }}</p>
+        <p v-if="shown.length === 0 && !without" class="empty">{{ t.activity.noneThisYear }}</p>
         <ul v-else class="list" :aria-label="t.activities">
           <li v-for="activity in shown" :key="activity.id" class="linked">
             <div class="what">
@@ -97,13 +96,11 @@ const without = computed(() => sumOf(''))
               :expenses="sumOf(activity.id)?.expenses ?? 0"
             />
           </li>
+          <li v-if="without">
+            <p class="what">{{ t.activity.without }}</p>
+            <ResultFigures class="figures" :income="without.income" :expenses="without.expenses" />
+          </li>
         </ul>
-        <section v-if="without" class="stack tight" :aria-labelledby="`${id}-without`">
-          <h2 :id="`${id}-without`">{{ t.activity.without }}</h2>
-          <div class="sheet">
-            <ResultFigures :income="without.income" :expenses="without.expenses" />
-          </div>
-        </section>
       </template>
     </template>
     <ItemDialog v-if="editing" :what="editing" @saved="reloadBooks" @close="editing = undefined" />
@@ -132,20 +129,9 @@ li {
   margin-left: 8px;
 }
 
-.sheet {
-  display: flex;
-  justify-content: flex-end;
-  padding: 12px 20px;
-}
-
 @media (max-width: 640px) {
-  li,
-  .sheet {
+  li {
     padding: 12px 14px;
-  }
-
-  .sheet {
-    display: block;
   }
 
   .figures {

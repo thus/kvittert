@@ -253,7 +253,7 @@ useUnsaved({
         </div>
         <div v-for="row in group.rows" :key="row.key" class="line">
           <div class="field">
-            <label :for="`${id}-category-${row.key}`">{{ t.list.category }}</label>
+            <label :for="`${id}-category-${row.key}`" class="heading">{{ t.list.category }}</label>
             <select
               :id="`${id}-category-${row.key}`"
               v-model="row.category"
@@ -273,7 +273,7 @@ useUnsaved({
             </select>
           </div>
           <div class="field">
-            <label :for="`${id}-amount-${row.key}`">{{ t.list.amount }}</label>
+            <label :for="`${id}-amount-${row.key}`" class="heading">{{ t.list.amount }}</label>
             <input
               :id="`${id}-amount-${row.key}`"
               v-model="row.amount"
@@ -376,6 +376,21 @@ h2 {
   align-items: end;
   gap: 4px 12px;
   margin-bottom: 16px;
+}
+
+/* Told once above each column, where they are columns. */
+@media (min-width: 641px) {
+  .line ~ .line {
+    margin-top: -4px;
+  }
+
+  .line ~ .line .heading {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
 }
 
 .line > p {
