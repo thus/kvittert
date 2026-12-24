@@ -42,7 +42,7 @@ test('asks which provider to sign in with, where there are more', async ({ page 
     route.fulfill({ json: providers.map((id) => ({ id, name: null })) }),
   )
   await page.goto('/sign-in?return_to=%2Fpeople&switch=true')
-  await expect(page).toHaveTitle('Logg inn - Regnskap')
+  await expect(page).toHaveTitle('Logg inn - Kvittert')
   await expect(page.getByRole('link')).toHaveText([
     'Logg inn med organisasjonskonto',
     'Logg inn med Google',

@@ -395,7 +395,7 @@ if ! within 60 docker compose exec -T backup bash /backup/backup check; then
     troubles+=("There is no backup of the last day. \"docker compose logs backup\" tells why.")
 fi
 
-echo "Regnskap is at https://$host."
+echo "Kvittert is at https://$host."
 if ((${#troubles[@]} > 0)); then
     printf '\n%s\n' "${troubles[@]}" >&2
     exit 1

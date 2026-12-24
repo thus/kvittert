@@ -1,5 +1,5 @@
 [Unit]
-Description=Look for a new version of Regnskap every five minutes
+Description=Look for a new version of Kvittert every five minutes
 
 [Timer]
 OnBootSec=2min

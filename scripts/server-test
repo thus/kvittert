@@ -226,7 +226,7 @@ tells 'Nobody can sign in yet: http://dex.test:5556/wrong'
 set_env OIDC_ISSUER '"http://dex.test:5556" # the provider'
 set_env BACKUP_DIR "$backups # on this disk"
 ends ok deploy
-tells 'Regnskap is at https://ledger.test.'
+tells 'Kvittert is at https://ledger.test.'
 echo "A wrong provider is told of, and the right one is found."
 
 step "Signing in through Caddy"
@@ -419,7 +419,7 @@ ends 'not ok' up
 tells 'DEX and OIDC_ISSUER are both set'
 for name in OIDC_ISSUER OIDC_CLIENT_ID; do set_env "$name" ''; done
 ends ok up
-tells 'Regnskap is at https://ledger.test.'
+tells 'Kvittert is at https://ledger.test.'
 [[ $(stat -c %a "$server/dex") == *700 ]] || fail "dex/ is open"
 ends ok dex_user add Dora@Example.test 'Dora Dex' <<<'a-first-password'
 ends 'not ok' dex_user add dora@example.test 'Dora Again' <<<'a-first-password'

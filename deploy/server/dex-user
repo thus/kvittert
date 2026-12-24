@@ -61,7 +61,7 @@ storage:
 web:
   http: 0.0.0.0:5556
 frontend:
-  issuer: Regnskap
+  issuer: Kvittert
 oauth2:
   skipApprovalScreen: true
   responseTypes: [code]
@@ -69,7 +69,7 @@ oauth2:
 enablePasswordDB: true
 staticClients:
   - id: ledger
-    name: Regnskap
+    name: Kvittert
     secret: $(quote "$secret")
     redirectURIs: ["https://$host/auth/callback"]
     postLogoutRedirectURIs: ["https://$host/signed-out"]

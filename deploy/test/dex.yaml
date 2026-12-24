@@ -15,7 +15,7 @@ enablePasswordDB: true
 
 staticClients:
   - id: ledger
-    name: Regnskap
+    name: Kvittert
     secret: ledger-test-secret
     redirectURIs:
       - http://ledger-test.localhost:8391/auth/callback

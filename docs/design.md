@@ -8,8 +8,8 @@ Status: all of [what to build](#what-to-build-in-order) is built.
 
 ## Names
 
-People see **Regnskap**, or **Accounts** in English. In code it is `ledger`: the crate, the image, the database,
-and the settings, which begin with `LEDGER_`.
+People see **Kvittert**, in English too: receipted, and settled. _Regnskap_ (accounts) is only what they keep in it.
+In code it is `ledger`: the crate, the image, the database, and the settings, which begin with `LEDGER_`.
 
 ## Decisions
 

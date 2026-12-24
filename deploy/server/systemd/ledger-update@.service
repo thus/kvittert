@@ -1,6 +1,6 @@
 # Runs deploy/server/update as the user after the @, whose ~/ledger it is.
 [Unit]
-Description=Update Regnskap from its registry
+Description=Update Kvittert from its registry
 Wants=network-online.target
 After=network-online.target docker.service
 

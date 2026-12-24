@@ -2,7 +2,7 @@
 export const nb = {
   /** How dates are written. */
   locale: 'nb-NO',
-  app: 'Regnskap',
+  app: 'Kvittert',
   skip: 'Hopp til innholdet',
   menu: 'Hovedmeny',
   more: 'Meny',

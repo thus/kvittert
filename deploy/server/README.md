@@ -1,4 +1,4 @@
-# Regnskap on one server
+# Kvittert on one server
 
 For use by an organization, on one server with Docker. `compose.yaml` runs Caddy, which gets certificates
 from Let's Encrypt and is all that can be reached from outside (ports 80 and 443), the server, PostgreSQL, and

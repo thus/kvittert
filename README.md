@@ -1,4 +1,4 @@
-# Regnskap
+# Kvittert
 
 Accounts for a parents' council (FAU): what comes in and goes out, by account, category and activity, with the
 receipts, and the accounts of each year.

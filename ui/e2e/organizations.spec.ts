@@ -42,7 +42,7 @@ test('makes two of its own, and keeps them apart', async ({ page }) => {
   await expect(page).toHaveURL(`${first}entries`)
   await page.reload()
   await expect(banner(page).getByText(lia, { exact: true })).toBeVisible()
-  await banner(page).getByRole('link', { name: 'Regnskap', exact: true }).click()
+  await banner(page).getByRole('link', { name: 'Kvittert', exact: true }).click()
   await expect(page).toHaveURL(first)
 
   await banner(page).getByRole('link', { name: 'Alle regnskap' }).click()

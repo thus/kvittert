@@ -3,7 +3,7 @@ import type { Text } from './nb'
 
 export const en: Text = {
   locale: 'en-GB',
-  app: 'Accounts',
+  app: 'Kvittert',
   skip: 'Skip to the content',
   menu: 'Main menu',
   more: 'Menu',
