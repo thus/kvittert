@@ -41,11 +41,11 @@ pub(crate) enum Kind {
     BudgetSet,
 }
 
-/// Adds what `user` does, in the transaction that does it.
+/// Adds what `user` does, or none on the server, in the transaction that does it.
 pub(crate) async fn add(
     tx: &mut PgConnection,
     organization: Uuid,
-    user: Uuid,
+    user: impl Into<Option<Uuid>>,
     kind: Kind,
     detail: Value,
 ) -> Result<()> {
@@ -53,7 +53,7 @@ pub(crate) async fn add(
         "insert into changes (organization_id, user_id, kind, detail) values ($1, $2, $3, $4)",
     )
     .bind(organization)
-    .bind(user)
+    .bind(user.into())
     .bind(kind)
     .bind(detail)
     .execute(tx)

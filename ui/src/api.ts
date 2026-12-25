@@ -27,6 +27,8 @@ export type Person = Roles & {
   provider: Provider
   /** Who the invitation they came by was for. */
   invitedAs: string | null
+  /** Whether that was made on the server, rather than by an administrator. */
+  byServer: boolean
   joinedAt: string
   lastSignIn: string
 }
@@ -36,7 +38,8 @@ export type Invitation = Roles & {
   id: string
   /** Who it is for. */
   name: string
-  invitedBy: string
+  /** None if it was made on the server. */
+  invitedBy: string | null
   expiresAt: string
   expired: boolean
 }
@@ -87,7 +90,8 @@ export interface WaitingOrganization {
 export type Offer = Roles & {
   organization: string
   name: string
-  invitedBy: string
+  /** None if it was made on the server. */
+  invitedBy: string | null
   expiresAt: string
 }
 

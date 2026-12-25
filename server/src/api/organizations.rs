@@ -125,7 +125,17 @@ async fn make(
     let detail = json!({ "name": name });
     changes::add(&mut tx, id, viewer.id, Kind::OrganizationMade, detail).await?;
     let invitation = if let Some(administrator) = administrator {
-        Some(make_invitation(&mut tx, &state, id, viewer.id, &administrator, FIRST).await?)
+        Some(
+            make_invitation(
+                &mut tx,
+                &state.config.public_url,
+                id,
+                Some(viewer.id),
+                &administrator,
+                FIRST,
+            )
+            .await?,
+        )
     } else {
         sqlx::query(
             "insert into members (organization_id, user_id, treasurer, administrator)
@@ -266,7 +276,15 @@ async fn invite_anew(
     let mut tx = begin(&state, &viewer, organization).await?;
     let name = line("name", &new.name, 100)?;
     withdraw_invitation(&mut tx, &viewer, organization).await?;
-    let made = make_invitation(&mut tx, &state, organization, viewer.id, &name, FIRST).await?;
+    let made = make_invitation(
+        &mut tx,
+        &state.config.public_url,
+        organization,
+        Some(viewer.id),
+        &name,
+        FIRST,
+    )
+    .await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(made)))
 }

@@ -12,6 +12,7 @@ use serde_json::json;
 use sign_in::{Provider, hash, random_token};
 use sqlx::{PgConnection, Postgres, Transaction};
 use time::OffsetDateTime;
+use url::Url;
 use uuid::Uuid;
 
 use super::{Json, Path, Right, line};
@@ -68,11 +69,14 @@ struct Person {
     /// Whether the provider vouched for `email`.
     email_verified: bool,
     provider: Provider,
-    treasurer: bool,
-    administrator: bool,
+    #[serde(flatten)]
+    #[sqlx(flatten)]
+    roles: Roles,
     /// Who the invitation they came by was for, for others to see if it was
     /// used by someone else.
     invited_as: Option<String>,
+    /// Whether that was made on the server, rather than by an administrator.
+    by_server: bool,
     #[serde(with = "time::serde::rfc3339")]
     joined_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339")]
@@ -87,7 +91,8 @@ struct Open {
     name: String,
     treasurer: bool,
     administrator: bool,
-    invited_by: String,
+    /// None if it was made on the server.
+    invited_by: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     expires_at: OffsetDateTime,
     expired: bool,
@@ -97,10 +102,13 @@ async fn list(State(state): State<AppState>, by: Administrator) -> Result<Json<P
     let members = sqlx::query_as(
         r#"select u.id, u.name, u.email, u.email_verified, u.provider, m.treasurer,
                   m.administrator, m.joined_at, u.last_login_at as last_sign_in,
-                  (select i.name from invitations i
-                   where i.organization_id = m.organization_id and i.used_by = m.user_id
-                   order by i.used_at desc limit 1) as invited_as
-           from members m join users u on u.id = m.user_id
+                  i.name as invited_as, i.id is not null and i.created_by is null as by_server
+           from members m
+                join users u on u.id = m.user_id
+                left join lateral (select * from invitations i
+                                   where i.organization_id = m.organization_id
+                                       and i.used_by = m.user_id
+                                   order by i.used_at desc limit 1) i on true
            where m.organization_id = $1
            order by u.name collate "nb-x-icu", u.id"#,
     )
@@ -110,7 +118,7 @@ async fn list(State(state): State<AppState>, by: Administrator) -> Result<Json<P
     let invitations = sqlx::query_as(
         "select i.id, i.name, i.treasurer, i.administrator, u.name as invited_by,
                 i.expires_at, i.expires_at <= now() as expired
-         from invitations i join users u on u.id = i.created_by
+         from invitations i left join users u on u.id = i.created_by
          where i.organization_id = $1 and i.used_at is null
          order by i.created_at desc, i.id",
     )
@@ -154,11 +162,12 @@ async fn keep_an_administrator(tx: &mut PgConnection, organization: Uuid) -> Res
 }
 
 /// Withdraws the unused invitations that `user` made, who may make none any
-/// more: they could be a way back in.
+/// more, and those made on the server: they could be a way back in.
 async fn withdraw_all_of(tx: &mut PgConnection, by: &Administrator, user: Uuid) -> Result<()> {
     let withdrawn: Vec<(Uuid, String)> = sqlx::query_as(
         "delete from invitations
-         where organization_id = $1 and created_by = $2 and used_at is null
+         where organization_id = $1 and (created_by = $2 or created_by is null)
+             and used_at is null
          returning id, name",
     )
     .bind(by.organization)
@@ -188,10 +197,10 @@ async fn note_withdrawn(
     .await
 }
 
-#[derive(Clone, Copy, Deserialize)]
-pub(super) struct Roles {
-    pub(super) treasurer: bool,
-    pub(super) administrator: bool,
+#[derive(Clone, Copy, Deserialize, Serialize, sqlx::FromRow)]
+pub(crate) struct Roles {
+    pub(crate) treasurer: bool,
+    pub(crate) administrator: bool,
 }
 
 #[derive(Deserialize)]
@@ -281,12 +290,12 @@ struct NewInvitation {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct Made {
+pub(crate) struct Made {
     id: Uuid,
     /// The address to send, which is told only now.
-    url: String,
+    pub(crate) url: String,
     #[serde(with = "time::serde::rfc3339")]
-    expires_at: OffsetDateTime,
+    pub(crate) expires_at: OffsetDateTime,
 }
 
 async fn invite(
@@ -305,17 +314,26 @@ async fn invite(
     if unused >= MOST_INVITATIONS {
         return Err(Error::Conflict("too_many_invitations"));
     }
-    let made = make_invitation(&mut tx, &state, by.organization, by.id, &name, new.roles).await?;
+    let made = make_invitation(
+        &mut tx,
+        &state.config.public_url,
+        by.organization,
+        Some(by.id),
+        &name,
+        new.roles,
+    )
+    .await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(made)))
 }
 
-/// Makes an invitation to `organization` by `by`, for `name` to have `roles`.
-pub(super) async fn make_invitation(
+/// Makes an invitation to `organization` by `by`, who is none if it is made on
+/// the server, for `name` to have `roles`.
+pub(crate) async fn make_invitation(
     tx: &mut PgConnection,
-    state: &AppState,
+    public_url: &Url,
     organization: Uuid,
-    by: Uuid,
+    by: Option<Uuid>,
     name: &str,
     roles: Roles,
 ) -> Result<Made> {
@@ -344,7 +362,7 @@ pub(super) async fn make_invitation(
     changes::add(tx, organization, by, Kind::Invited, detail).await?;
     Ok(Made {
         id,
-        url: format!("{}invite/{token}", state.config.public_url),
+        url: format!("{public_url}invite/{token}"),
         expires_at,
     })
 }

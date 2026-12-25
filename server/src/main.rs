@@ -1,6 +1,6 @@
 use std::{env, io::IsTerminal, time::Duration};
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use axum::Router;
 use hyper::server::conn::http1;
 use hyper_util::{
@@ -8,7 +8,10 @@ use hyper_util::{
     server::graceful::GracefulShutdown,
     service::TowerToHyperService,
 };
-use ledger::{AppState, MIGRATOR, clean_up, config::Config, db, forget_operators, router};
+use ledger::{
+    AppState, MIGRATOR, clean_up, config::Config, db, forget_operators, invite_administrator,
+    router,
+};
 use sqlx::PgPool;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -23,8 +26,12 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 #[tokio::main]
 async fn main() -> Result<()> {
     // For the image, which has no shell: `ledger health`.
-    if env::args().nth(1).as_deref() == Some("health") {
-        return health().await;
+    let arguments: Vec<String> = env::args().skip(1).collect();
+    match arguments.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        [] => {}
+        ["health"] => return health().await,
+        ["invite-administrator", organization, name] => return invite(organization, name).await,
+        _ => bail!("not a command. There are: health, invite-administrator ORGANIZATION NAME"),
     }
     tracing_subscriber::fmt()
         .with_ansi(std::io::stdout().is_terminal())
@@ -127,6 +134,15 @@ fn stop_signal() -> Result<impl Future<Output = ()> + Send + 'static> {
         }
         tracing::info!("shutting down");
     })
+}
+
+/// Beside the server that runs, which has migrated the database.
+async fn invite(organization: &str, name: &str) -> Result<()> {
+    let config = Config::from_env()?;
+    let db = db::connect(&config.database_url.0, 1, Duration::from_secs(10)).await?;
+    let told = invite_administrator(&db, &config.public_url, organization, name).await?;
+    println!("{told}");
+    Ok(())
 }
 
 async fn health() -> Result<()> {

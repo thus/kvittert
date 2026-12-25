@@ -299,6 +299,11 @@ Commands are for the server, in `~/ledger/deploy/server`.
   who has the server can read the database and its backups: agree with them on how their data is handled,
   and tell them what you see and can change.
   Backups are of all organizations at once, and `restore` puts all of them back.
+- **Let an organization back in**, if all its administrators have lost their access: make a link for a new one with
+  `docker compose exec app /ledger invite-administrator 'FAU Solbakken' 'Kari Nordmann'`, and send it to them
+  alone. It works once, within 7 days, also for who is a member already. First make sure, some other way, that
+  they are who the organization wants: whoever uses it gets to see and run all of its accounts. The others there
+  see on the page _Personer_ that it came from you.
 - **See how it is**: `docker compose ps`. All are to be `healthy`. If `backup` is not, there is no backup of the
   last day, and `docker compose logs backup` tells why. `https://ledger.example.com/readyz` answers 200
   while the application and its database work, for a service that watches it.

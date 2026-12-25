@@ -12,6 +12,8 @@ mod reports;
 mod storage;
 mod years;
 
+pub(crate) use people::{Roles, make_invitation};
+
 use axum::{
     Router,
     extract::{FromRequest, FromRequestParts, State},
@@ -178,7 +180,7 @@ fn optional_line(field: &'static str, text: Option<&str>, most: usize) -> Result
 
 /// A line of text, with no more than single spaces, that must not be empty:
 /// what is pasted often has tabs or line ends.
-fn line(field: &'static str, text: &str, most: usize) -> Result<String> {
+pub(crate) fn line(field: &'static str, text: &str, most: usize) -> Result<String> {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if text.is_empty() {
         return Err(Error::invalid(field, "required"));

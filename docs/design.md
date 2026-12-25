@@ -53,14 +53,18 @@ The administrator sees which account took it, and can withdraw it. Email address
 Årshjul's sign-in can vouch for only some of them.
 
 Anyone else who signs in is turned away, and nothing is kept of them. Whoever is removed loses access at once.
-Their name stays on what they recorded. Invitations made by someone who is removed, or no longer an administrator,
-are withdrawn if unused, as they could be a way back in.
+Their name stays on what they recorded. Invitations made by someone who is removed, or no longer an
+administrator, are withdrawn if unused, and so are those made on the server (below), as they could be a way back
+in.
 
 **The first administrator** is named in the configuration, by email, as in Årshjul (`LEDGER_OPERATOR_EMAILS`).
 Those named there can make organizations, but see the accounts only of those they are members of.
 
-If the only administrator loses their account, nobody can invite another: that takes a change in the database.
-The People page therefore asks for a second one.
+If the only administrator loses their account, nobody there can invite another. The People page therefore asks for
+a second one. **The way back in** is a command on the server, `ledger invite-administrator`, which makes a link of
+the same kind. It also makes a member an administrator, as it is likely the treasurer who is left. It is not in the
+application, for nobody to let themselves in there with a click; who has the server can read the database anyhow.
+The People page shows such a link, and who used it, and the log has it as made by nobody who was signed in.
 
 ## Model
 

@@ -164,8 +164,8 @@ struct Offer {
     organization: String,
     /// Who it is for.
     name: String,
-    /// Who made it.
-    invited_by: String,
+    /// Who made it, or none if it was made on the server.
+    invited_by: Option<String>,
     treasurer: bool,
     administrator: bool,
     #[serde(with = "time::serde::rfc3339")]
@@ -181,7 +181,7 @@ async fn invitation(
                 i.administrator, i.expires_at
          from invitations i
               join organizations o on o.id = i.organization_id
-              join users u on u.id = i.created_by
+              left join users u on u.id = i.created_by
          where i.token_hash = $1 and ",
         usable!()
     ))

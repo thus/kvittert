@@ -8,6 +8,7 @@ pub mod config;
 pub mod db;
 pub mod error;
 mod health;
+mod invite;
 pub mod language;
 
 use std::{convert::Infallible, sync::Arc, time::Duration};
@@ -30,6 +31,7 @@ use tower_http::{
 };
 
 pub use access::forget_operators;
+pub use invite::invite_administrator;
 
 use crate::{config::Config, error::Error};
 

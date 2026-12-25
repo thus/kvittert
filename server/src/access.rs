@@ -44,6 +44,8 @@ struct Invitation {
     organization_id: Uuid,
     treasurer: bool,
     administrator: bool,
+    /// Whether it was made on the server.
+    by_server: bool,
 }
 
 /// Lets `identity` in, if they are someone who is, and has them use the
@@ -130,7 +132,8 @@ async fn take(tx: &mut PgConnection, token: &str) -> Result<Option<Invitation>> 
     .execute(&mut *tx)
     .await?;
     let invitation = sqlx::query_as(concat!(
-        "select i.id, i.organization_id, i.treasurer, i.administrator
+        "select i.id, i.organization_id, i.treasurer, i.administrator,
+                i.created_by is null as by_server
              from invitations i where i.token_hash = $1 and ",
         usable!()
     ))
@@ -154,7 +157,8 @@ async fn forget(tx: &mut PgConnection, user: Uuid) -> Result<()> {
 }
 
 /// Makes `user` a member. Who is one already stays as they are, and the
-/// invitation unused, for whom it was meant.
+/// invitation unused, for whom it was meant; but for one made on the server,
+/// which makes a member an administrator, as when no other is left.
 async fn accept(tx: &mut PgConnection, user: Uuid, invitation: &Invitation) -> Result<()> {
     let joined = sqlx::query(
         "insert into members (organization_id, user_id, treasurer, administrator)
@@ -166,8 +170,21 @@ async fn accept(tx: &mut PgConnection, user: Uuid, invitation: &Invitation) -> R
     .bind(invitation.administrator)
     .execute(&mut *tx)
     .await?;
-    if joined.rows_affected() == 0 {
-        return Ok(());
+    let joined = joined.rows_affected() == 1;
+    let mut treasurer = invitation.treasurer;
+    if !joined {
+        let raised: Option<bool> = sqlx::query_scalar(
+            "update members set administrator = true
+             where organization_id = $1 and user_id = $2 and not administrator and $3
+             returning treasurer",
+        )
+        .bind(invitation.organization_id)
+        .bind(user)
+        .bind(invitation.by_server)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(is) = raised else { return Ok(()) };
+        treasurer = is;
     }
     sqlx::query("update invitations set used_by = $2, used_at = now() where id = $1")
         .bind(invitation.id)
@@ -176,10 +193,16 @@ async fn accept(tx: &mut PgConnection, user: Uuid, invitation: &Invitation) -> R
         .await?;
     let detail = json!({
         "invitation": invitation.id,
-        "treasurer": invitation.treasurer,
+        "user": user,
+        "treasurer": treasurer,
         "administrator": invitation.administrator,
     });
-    changes::add(tx, invitation.organization_id, user, Kind::Joined, detail).await
+    let kind = if joined {
+        Kind::Joined
+    } else {
+        Kind::RolesChanged
+    };
+    changes::add(tx, invitation.organization_id, user, kind, detail).await
 }
 
 /// Starts a session, and returns its cookie's value.

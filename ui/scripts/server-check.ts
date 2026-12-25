@@ -3,6 +3,7 @@
 //   make NAME    signs in, makes the organization NAME, and tells the link of an invitation
 //   saw NAME     signs in, and tells whether that is the organization one has access to
 //   join LINK    opens the link of an invitation, and signs in to accept it
+//   administers LINK  as join, and sees the page of who has access, as an administrator does
 //   turned-away  signs in, and is told that one has no access
 //
 // Who signs in is Ada, or SIGN_IN as the email, the password and the name, separated by tabs.
@@ -53,8 +54,9 @@ try {
     const provider = url.startsWith(`${app}/dex/`) || !url.startsWith(`${app}/`)
     if (message.type() === 'error' && provider) errors.push(`${message.text()} (${url})`)
   })
-  await page.goto(task === 'join' ? given : app)
-  if (task === 'join') await page.getByRole('link', { name: /^Logg inn med/ }).click()
+  const invited = task === 'join' || task === 'administers'
+  await page.goto(invited ? given : app)
+  if (invited) await page.getByRole('link', { name: /^Logg inn med/ }).click()
   await page.locator('#login').fill(email)
   await page.locator('#password').fill(password)
   await page.waitForLoadState('load')
@@ -75,7 +77,11 @@ try {
       console.log(`${name} has access to "${given}".`)
     } else {
       await page.getByRole('link', { name: 'Oppsett', exact: true }).waitFor()
-      console.log(`${name} joined by the link.`)
+      if (task === 'administers') {
+        await page.getByRole('link', { name: 'Personer', exact: true }).click()
+        await page.getByText('Brukte en administratorlenke fra den som driver løsningen').waitFor()
+      }
+      console.log(`${name} came in by the link.`)
     }
   }
   check(errors.length === 0, `no errors in the console: ${errors.join('; ')}`)

@@ -37,8 +37,10 @@ export const nb = {
   },
   invitation: {
     title: (organization: string) => `Bli med i ${organization}`,
-    text: (by: string, organization: string) =>
-      `${by} har invitert deg til regnskapet for ${organization}.`,
+    text: (by: string | null, organization: string) =>
+      by === null
+        ? `Den som driver løsningen, har invitert deg til regnskapet for ${organization}.`
+        : `${by} har invitert deg til regnskapet for ${organization}.`,
     for: 'Invitasjonen er til',
     access: 'Du får tilgang som',
     choose:
@@ -723,7 +725,9 @@ export const nb = {
   copy: 'Kopier',
   copied: 'Kopiert.',
   copyFailed: 'Lenken ble ikke kopiert. Merk den, og kopier selv.',
-  invitedBy: (name: string) => `Laget av ${name}`,
+  invitedBy: (name: string | null) =>
+    name === null ? 'Laget på serveren av den som driver løsningen' : `Laget av ${name}`,
+  byServer: 'Brukte en administratorlenke fra den som driver løsningen',
   expires: (date: string) => `Utløper ${date}`,
   expired: (date: string) => `Utløpt ${date}`,
   withdraw: 'Trekk tilbake',

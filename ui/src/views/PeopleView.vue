@@ -72,6 +72,7 @@ const details = (person: Person) =>
     person.invitedAs === null || person.invitedAs === person.name
       ? ''
       : t.invitedAs(person.invitedAs),
+    person.byServer ? t.byServer : '',
     t.joined(formatMoment(person.joinedAt)),
     t.lastSignIn(formatMoment(person.lastSignIn)),
   ].filter(Boolean)

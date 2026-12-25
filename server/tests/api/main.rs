@@ -19,7 +19,8 @@ use axum::{
 };
 use http_body_util::BodyExt;
 use ledger::{
-    AppState, MIGRATOR, REQUEST_HEADER, clean_up_once, config::Config, db, forget_operators, router,
+    AppState, MIGRATOR, REQUEST_HEADER, clean_up_once, config::Config, db, forget_operators,
+    invite_administrator, router,
 };
 use serde_json::{Value, json};
 use sign_in::config::{GithubConfig, OidcConfig, OidcKind, Providers, Secret};
@@ -460,6 +461,128 @@ async fn an_invitation_is_for_one_person_once() {
         // Whoever took it is told with who it was for.
         assert_eq!(people["members"][1]["invitedAs"], "Kari Nordmann");
         assert_eq!(app.users().await.len(), 2);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_organization_without_administrators_gets_one_by_the_server() {
+    with_app(async |app| {
+        let (ada, path) = app.organization().await;
+        let kari = app.join(&ada, &path, "kari", TREASURER).await;
+        let url = "http://ledger.test/".parse().unwrap();
+        let invite = async |organization: &str| {
+            invite_administrator(&app.db, &url, organization, " Kari  N ").await
+        };
+        let token = |told: &str| {
+            let link = told.split_whitespace().last().unwrap();
+            token_of(&json!({ "url": link }))
+        };
+
+        // One of an administrator raises nobody who is in already.
+        let ordinary = app.invite(&ada, &path, "Per", ADMINISTRATOR).await;
+        app.sign_in_by("kari", &format!("invitation={ordinary}"))
+            .await
+            .1
+            .unwrap();
+        let people = app.people(&ada, &path).await;
+        assert_eq!(people["members"][1]["administrator"], false);
+        let open = people["invitations"][0]["id"].as_str().unwrap();
+        app.delete(&ada, &format!("{path}/invitations/{open}"))
+            .await
+            .ok();
+
+        let told = invite(" FAU  Solbakken").await.unwrap();
+        assert!(told.contains("Kari N"), "{told}");
+        let offer = app
+            .look(&format!("/auth/invitations/{}", token(&told)))
+            .await
+            .ok()
+            .json();
+        assert_eq!(offer["invitedBy"], Value::Null);
+        let open = app.people(&ada, &path).await["invitations"][0].clone();
+        assert_eq!(open["invitedBy"], Value::Null);
+        assert_eq!(open["administrator"], true);
+
+        // Of no use to who is one, and not used up by them.
+        let by = format!("invitation={}", token(&told));
+        app.sign_in_by("ada", &by).await.1.unwrap();
+        // A member becomes one, and stays what they were.
+        app.sign_in_by("kari", &by).await.1.unwrap();
+        let people = app.people(&kari, &path).await;
+        assert_eq!(people["invitations"], json!([]));
+        let [first, second] = &people["members"].as_array().unwrap()[..] else {
+            panic!("{people}");
+        };
+        assert_eq!(first["byServer"], false);
+        assert_eq!(second["byServer"], true);
+        assert_eq!(second["treasurer"], true);
+        assert_eq!(second["administrator"], true);
+        let log: Vec<(String, Option<String>)> = sqlx::query_as(
+            "select c.kind, u.name from changes c left join users u on u.id = c.user_id
+             order by c.id desc limit 2",
+        )
+        .fetch_all(&app.db)
+        .await
+        .unwrap();
+        assert_eq!(
+            log,
+            [
+                ("roles_changed".to_owned(), Some("kari".to_owned())),
+                ("invited".to_owned(), None)
+            ]
+        );
+        // The same link again is of no use.
+        assert!(app.sign_in_by("bo", &by).await.1.is_none());
+
+        // By its ID, for someone new; administrators can withdraw it.
+        let told = invite(path.rsplit('/').next().unwrap()).await.unwrap();
+        let by = format!("invitation={}", token(&told));
+        assert!(app.sign_in_by("bo", &by).await.1.is_some());
+        let told = invite("FAU Solbakken").await.unwrap();
+        let open = app.people(&ada, &path).await["invitations"][0]["id"].clone();
+        let open = format!("{path}/invitations/{}", open.as_str().unwrap());
+        app.delete(&ada, &open).await.ok();
+        let by = format!("invitation={}", token(&told));
+        assert!(app.sign_in_by("liv", &by).await.1.is_none());
+
+        // It is no way back for who is an administrator no longer.
+        let told = invite("FAU Solbakken").await.unwrap();
+        let member = format!("{path}/members/{}", app.id(&ada).await);
+        app.put(&kari, &member, roles(VIEWER)).await.ok();
+        let people = app.people(&kari, &path).await;
+        assert_eq!(people["invitations"], json!([]));
+        let by = format!("invitation={}", token(&told));
+        app.sign_in_by("ada", &by).await.1.unwrap();
+        app.get(&ada, &format!("{path}/people"))
+            .await
+            .refused(403, "not_allowed");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_server_invites_only_where_it_is_clear_and_needed() {
+    with_app(async |app| {
+        let (ada, _) = app.organization().await;
+        let url = "http://ledger.test/".parse().unwrap();
+        let refused = async |organization: &str, name: &str| {
+            let made = invite_administrator(&app.db, &url, organization, name).await;
+            made.unwrap_err().to_string()
+        };
+        assert!(refused("FAU Sol", "Kari").await.contains("no organization"));
+        assert!(refused("FAU Solbakken", " ").await.contains("a name"));
+        app.organization_for(&ada, "Kari").await;
+        let waits = refused("FAU Bakken", "Kari").await;
+        assert!(waits.contains("http://ledger.test/ledgers"), "{waits}");
+        app.organization_of(&ada, "FAU Solbakken").await;
+        assert!(refused("FAU Solbakken", "Kari").await.contains("several"));
+        let made: i64 =
+            sqlx::query_scalar("select count(*) from invitations where created_by is null")
+                .fetch_one(&app.db)
+                .await
+                .unwrap();
+        assert_eq!(made, 0);
     })
     .await;
 }

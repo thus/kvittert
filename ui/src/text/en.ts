@@ -38,7 +38,8 @@ export const en: Text = {
   },
   invitation: {
     title: (organization) => `Join ${organization}`,
-    text: (by, organization) => `${by} has invited you to the accounts of ${organization}.`,
+    text: (by, organization) =>
+      `${by ?? 'Whoever runs this service'} has invited you to the accounts of ${organization}.`,
     for: 'The invitation is for',
     access: 'You get access as',
     choose:
@@ -713,7 +714,9 @@ export const en: Text = {
   copy: 'Copy',
   copied: 'Copied.',
   copyFailed: 'The link was not copied. Select it, and copy it yourself.',
-  invitedBy: (name) => `Made by ${name}`,
+  invitedBy: (name) =>
+    name === null ? 'Made on the server by whoever runs this service' : `Made by ${name}`,
+  byServer: 'Used an administrator link from whoever runs this service',
   expires: (date) => `Expires ${date}`,
   expired: (date) => `Expired ${date}`,
   withdraw: 'Withdraw',

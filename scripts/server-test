@@ -18,7 +18,8 @@
 #   Caddy, which the server reaches on the network of the two, also with names that
 #   YAML would take otherwise unquoted and passwords that end in a space, on
 #   pages without CSP violations; the link of an invitation lets one of them
-#   in, and who has none is turned away; and DEX is refused beside
+#   in, and who has none is turned away; one made on the server makes a
+#   member an administrator; and DEX is refused beside
 #   OIDC_ISSUER;
 # - there is a backup at once, old ones are deleted, and that there is none
 #   of the last day shows;
@@ -447,6 +448,13 @@ grep -qi "^content-security-policy: default-src 'self'; script-src 'self' 'sha25
 SIGN_IN=$'dora@example.test\ta-first-password\tDora Dex' browse join "$link"
 ends ok dex_user password dora@example.test <<<'a-second-password'
 SIGN_IN=$'dora@example.test\ta-second-password\tDora Dex' browse saw 'FAU Solbakken'
+# Who becomes an administrator by a link made on the server, as the README has it.
+command=$(grep -o "docker compose exec app /ledger invite-administrator '.*'" "$server/README.md" | head -n 1)
+[[ -n $command ]] || fail "the README does not tell how to let an organization back in"
+ends ok remote "cd ledger/deploy/server && ${command/exec /exec -T }"
+SIGN_IN=$'dora@example.test\ta-second-password\tDora Dex' browse administers "$(grep -o '^https://.*/invite/.*' "$told")"
+ends 'not ok' remote "cd ledger/deploy/server && docker compose exec -T app /ledger invite-administrator Ukjent Kari"
+tells 'there is no organization "Ukjent"'
 # What YAML would read otherwise, unquoted, and a password as it is given.
 odd=$'*Åse: Ødegård # \\æ\\'
 ends ok dex_user add aase@example.test "$odd" <<<'  a password with spaces '
