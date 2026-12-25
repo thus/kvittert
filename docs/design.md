@@ -281,15 +281,16 @@ request is checked against it, and tests try each one from another organization.
 each. To go to another loads the page anew, so that nothing of the one is left in the other. An address without
 an ID is of the only one that someone has access to. Who has several chooses at `/ledgers`.
 
-An administrator can **change its name**, on the People page, which is logged. The address and what IDs begin with
-do not follow it. Reports have the name of today, also those of earlier years.
+An administrator can **change its name**, on the People page, and so can who makes organizations, at `/ledgers`.
+It is logged, and the People page tells who did it last. The address and what IDs begin with do not follow it.
+Reports have the name of today, also those of earlier years.
 
 **Made by who runs the server**, those in `LEDGER_OPERATOR_EMAILS`, for themselves or for someone else. In the
 latter case they get a link for its first administrator, and never have access themselves. Until that is used,
-they can make a new link in place of it, or withdraw the organization. After that they see
-of it only its name, when it was made, how many receipts it has, and how much room those take. Whoever runs the
-server could still read the database and its backups, so it takes an agreement with the others on how their data
-is handled.
+they can make a new link in place of it, or withdraw the organization. After that they see of it only its name,
+when it was made, how many receipts it has, and how much room those take, and can change only the name. Whoever
+runs the server could still read the database and its backups, so it takes an agreement with the others on how
+their data is handled.
 
 **How much room each takes** is at `/ledgers` for them, and on the People page for the organization's own
 administrators. It counts the receipts, which are nearly all there is. Their sizes are stored, so it is summed

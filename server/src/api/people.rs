@@ -25,7 +25,6 @@ use crate::{
 pub(super) fn routes() -> Router<AppState> {
     Router::new()
         .route("/organizations/{organization}/people", get(list))
-        .route("/organizations/{organization}/name", put(rename))
         .route(
             "/organizations/{organization}/members/{user}",
             put(set_roles).delete(remove),
@@ -37,37 +36,6 @@ pub(super) fn routes() -> Router<AppState> {
         )
 }
 
-#[derive(Deserialize)]
-struct Name {
-    name: String,
-}
-
-async fn rename(
-    State(state): State<AppState>,
-    by: Administrator,
-    Json(new): Json<Name>,
-) -> Result<StatusCode> {
-    let name = line("name", &new.name, 100)?;
-    let mut tx = begin(&state, &by).await?;
-    let was: String = sqlx::query_scalar("select name from organizations where id = $1")
-        .bind(by.organization)
-        .fetch_one(&mut *tx)
-        .await?;
-    if name == was {
-        return Ok(StatusCode::NO_CONTENT);
-    }
-    sqlx::query("update organizations set name = $2 where id = $1")
-        .bind(by.organization)
-        .bind(&name)
-        .execute(&mut *tx)
-        .await?;
-    let detail = json!({ "was": was, "is": name });
-    let kind = Kind::OrganizationRenamed;
-    changes::add(&mut tx, by.organization, by.id, kind, detail).await?;
-    tx.commit().await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
 /// How long an invitation can be used.
 const INVITATION_DAYS: i32 = 7;
 /// The most that are unused at once.
@@ -77,6 +45,18 @@ const MOST_INVITATIONS: i64 = 50;
 struct People {
     members: Vec<Person>,
     invitations: Vec<Open>,
+    renamed: Option<Renamed>,
+}
+
+/// The latest change of the organization's name.
+#[derive(Serialize, sqlx::FromRow)]
+struct Renamed {
+    was: String,
+    by: String,
+    #[serde(with = "time::serde::rfc3339")]
+    at: OffsetDateTime,
+    /// Whether it was by who makes organizations, rather than one of its own.
+    operator: bool,
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -137,9 +117,20 @@ async fn list(State(state): State<AppState>, by: Administrator) -> Result<Json<P
     .bind(by.organization)
     .fetch_all(&state.db)
     .await?;
+    let renamed = sqlx::query_as(
+        "select c.detail ->> 'was' as was, u.name as by, c.at,
+                coalesce((c.detail ->> 'operator')::boolean, false) as operator
+         from changes c join users u on u.id = c.user_id
+         where c.organization_id = $1 and c.kind = 'organization_renamed'
+         order by c.id desc limit 1",
+    )
+    .bind(by.organization)
+    .fetch_optional(&state.db)
+    .await?;
     Ok(Json(People {
         members,
         invitations,
+        renamed,
     }))
 }
 

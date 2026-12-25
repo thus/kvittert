@@ -790,7 +790,14 @@ async fn the_room_each_takes_is_told_without_a_way_in() {
         let mut told = all().await;
         assert!(told["database"].as_i64().unwrap() > 1234);
         for each in told["organizations"].as_array_mut().unwrap() {
-            let made = each.as_object_mut().unwrap().remove("madeAt").unwrap();
+            let each = each.as_object_mut().unwrap();
+            let id = each.remove("id").unwrap();
+            assert!(
+                [&own, &path]
+                    .iter()
+                    .any(|path| path.ends_with(id.as_str().unwrap()))
+            );
+            let made = each.remove("madeAt").unwrap();
             assert!(made.as_str().unwrap().starts_with("20"), "{made}");
         }
         // The largest first, and nothing more than this.
@@ -1139,6 +1146,67 @@ async fn an_organization_can_get_another_name() {
             changes,
             [json!({"was": "FAU Solbakken", "is": "FAU Solbakken skole"})]
         );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn who_makes_organizations_can_change_their_names() {
+    with_app(async |app| {
+        let ada = app.sign_in("ada").await;
+        let (path, token) = app.organization_for(&ada, "Kari").await;
+        let route = format!("{path}/name");
+        let name = |name: &str| json!({ "name": name });
+        // Also before anyone has come to it.
+        app.put(&ada, &route, name("FAU Bakke")).await.ok();
+        let (_, kari) = app.sign_in_by("kari", &format!("invitation={token}")).await;
+        let kari = kari.unwrap();
+        app.put(&ada, &route, name("FAU Bakken skole")).await.ok();
+
+        // Its administrators are told, and can change it again.
+        let renamed = async || app.people(&kari, &path).await["renamed"].clone();
+        let told = renamed().await;
+        assert_eq!(told["was"], "FAU Bakke");
+        assert_eq!(told["by"], "ada");
+        assert_eq!(told["operator"], true);
+        app.put(&kari, &route, name("FAU Bakken")).await.ok();
+        let told = renamed().await;
+        assert_eq!(told["was"], "FAU Bakken skole");
+        assert_eq!(told["by"], "kari");
+        assert_eq!(told["operator"], false);
+
+        // It is no way in, and of no use for who is only in it, or in none.
+        app.get(&ada, &format!("{path}/people"))
+            .await
+            .refused(404, "not_found");
+        let liv = app.join(&kari, &path, "liv", TREASURER).await;
+        app.put(&liv, &route, name("Livs"))
+            .await
+            .refused(403, "not_allowed");
+        let own = app.another_organization(&ada).await;
+        app.put(&kari, &format!("{own}/name"), name("Karis"))
+            .await
+            .refused(404, "not_found");
+
+        // By who is both, it is as one of its own; and not as only a member.
+        let of_own = async || app.people(&ada, &own).await["renamed"]["operator"].clone();
+        app.put(&ada, &format!("{own}/name"), name("FAU Li"))
+            .await
+            .ok();
+        assert_eq!(of_own().await, false);
+        let bo = app.join(&ada, &own, "bo", ADMINISTRATOR).await;
+        let member = format!("{own}/members/{}", app.id(&ada).await);
+        app.put(&bo, &member, roles(VIEWER)).await.ok();
+        app.put(&ada, &format!("{own}/name"), name("FAU Lia"))
+            .await
+            .ok();
+        assert_eq!(app.people(&bo, &own).await["renamed"]["operator"], true);
+
+        let (gone, _) = app.organization_for(&ada, "Bo").await;
+        app.delete(&ada, &gone).await.ok();
+        app.put(&ada, &format!("{gone}/name"), name("FAU Lia"))
+            .await
+            .refused(404, "not_found");
     })
     .await;
 }

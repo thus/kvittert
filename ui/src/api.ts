@@ -44,6 +44,8 @@ export type Invitation = Roles & {
 export interface People {
   members: Person[]
   invitations: Invitation[]
+  /** The latest change of the organization's name; `operator` if by who makes organizations. */
+  renamed: { was: string; by: string; at: string; operator: boolean } | null
 }
 
 /** A new invitation, whose address is told only as it is made. */
@@ -69,7 +71,7 @@ export interface Used {
 export interface Storage {
   /** Of the whole database, in bytes. */
   database: number
-  organizations: (Used & { name: string; madeAt: string })[]
+  organizations: (Used & { id: string; name: string; madeAt: string })[]
 }
 
 /** One that waits for its first administrator, as those who may make them see it. */

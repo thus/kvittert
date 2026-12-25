@@ -293,11 +293,11 @@ Commands are for the server, in `~/ledger/deploy/server`.
 - **Change settings**: edit `.env` or what is in `secrets/`, and run `./up`. Who has access is on the page
   _Personer_, not here. `OPERATOR_EMAILS` says who may make organizations, and is not to be empty. Those named
   can sign in. Of an organization where they are not on that page, they see only its name, when it was made, how
-  many receipts it has, and how much room those take.
+  many receipts it has, and how much room those take. They can change its name.
 - **Let others in**, such as the parents of another school: as one of `OPERATOR_EMAILS`, go to _Alle regnskap_,
   make one for them, and send the link to who is to run it. You have no access to it in the application, but
   who has the server can read the database and its backups: agree with them on how their data is handled,
-  and tell them what you see.
+  and tell them what you see and can change.
   Backups are of all organizations at once, and `restore` puts all of them back.
 - **See how it is**: `docker compose ps`. All are to be `healthy`. If `backup` is not, there is no backup of the
   last day, and `docker compose logs backup` tells why. `https://ledger.example.com/readyz` answers 200

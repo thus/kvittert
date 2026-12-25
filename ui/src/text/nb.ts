@@ -135,16 +135,17 @@ export const nb = {
     someoneElse: 'Noen andre',
     myself: 'Jeg',
     whoHint:
-      'De får en lenke av deg, og styrer så regnskapet selv. Du ser navnet, når det ble opprettet, og hvor mange kvitteringer det har og plassen de tar, men kan ikke åpne det.',
+      'De får en lenke av deg, og styrer så regnskapet selv. Du ser navnet, når det ble opprettet, og hvor mange kvitteringer det har og plassen de tar. Du kan endre navnet, men ikke åpne det.',
     once: 'Den vises bare nå. Mister du den, kan du lage en ny.',
     waiting: 'Venter på administrator',
     waitingHint:
       'Når den første har brukt lenken sin, er det bare de som er med, som kan åpne regnskapet.',
     storage: 'Plass brukt',
-    storageHint:
-      'Kvitteringene i hvert regnskap. Du ser ikke hva som er ført i regnskap du ikke er med i.',
+    inUse: 'Regnskap i bruk',
+    inUseHint:
+      'Plassen er den kvitteringene tar. Du ser ikke hva som er ført i regnskap du ikke er med i.',
     storageOwnHint:
-      'Den som driver løsningen, ser også dette, navnet på regnskapet og når det ble opprettet. For å åpne det her må de være med i det.',
+      'Den som driver løsningen, ser også dette, navnet på regnskapet og når det ble opprettet. De kan endre navnet, men må være med i regnskapet for å åpne det her.',
     receipts: (count: number) =>
       count === 0
         ? 'Ingen kvitteringer'
@@ -680,6 +681,9 @@ export const nb = {
   rename: 'Endre navnet',
   renameHint: 'Det nye navnet vises også på rapporter for tidligere år.',
   renamed: 'Navnet er endret.',
+  renameWhich: (organization: string) => `Endre navnet på ${organization}`,
+  renamedBy: (was: string, who: string, operator: boolean, when: string) =>
+    `Endret fra «${was}» av ${who}${operator ? ', som driver løsningen,' : ''} ${when}`,
   withAccess: 'Har tilgang',
   oneAdministrator:
     'Det er bare én administrator. Gi gjerne rollen til en til, så dere ikke blir stengt ute om noen slutter.',

@@ -119,14 +119,15 @@ function startRename() {
   done.value = undefined
   renaming.value = true
 }
-function renamed(name: string) {
+async function renamed(name: string) {
   if (organization) organization.name = name
   done.value = () => t.renamed
+  await reload()
 }
 
 async function lookUpName() {
   // It is told of the next time the page is loaded, if not now.
-  const now = await api.get<Me>('/api/me').catch(() => undefined)
+  const [now] = await Promise.all([api.get<Me>('/api/me').catch(() => undefined), reload()])
   const found = now?.organizations.find((each) => each.id === own)
   if (organization && found) organization.name = found.name
 }
@@ -218,6 +219,16 @@ async function withdraw(invitation: Invitation) {
           <li>
             <div class="who">
               <p class="name">{{ organization.name }}</p>
+              <p v-if="data.renamed" class="small quiet">
+                {{
+                  t.renamedBy(
+                    data.renamed.was,
+                    data.renamed.by,
+                    data.renamed.operator,
+                    formatMoment(data.renamed.at),
+                  )
+                }}
+              </p>
             </div>
             <button type="button" class="btn small" :aria-label="t.rename" @click="startRename">
               {{ t.change }}

@@ -135,15 +135,16 @@ export const en: Text = {
     someoneElse: 'Someone else',
     myself: 'I am',
     whoHint:
-      'You give them a link, and they then run it themselves. You see its name, when it was made, and how many receipts it has and the space they take, but cannot open it.',
+      'You give them a link, and they then run it themselves. You see its name, when it was made, and how many receipts it has and the space they take. You can change the name, but not open it.',
     once: 'It is shown only now. If you lose it, you can make a new one.',
     waiting: 'Waiting for an administrator',
     waitingHint: 'Once the first one has used their link, only its members can open it.',
     storage: 'Space used',
-    storageHint:
-      'The receipts of each. You do not see what is recorded where you are not a member.',
+    inUse: 'In use',
+    inUseHint:
+      'The space is what the receipts take. You do not see what is recorded where you are not a member.',
     storageOwnHint:
-      'Whoever runs this service also sees this, the name and when it was made. To open it here, they must be a member.',
+      'Whoever runs this service also sees this, the name and when it was made. They can change the name, but must be a member to open it here.',
     receipts: (count) =>
       count === 0 ? 'No receipts' : count === 1 ? '1\xa0receipt' : `${String(count)}\xa0receipts`,
     made: (date) => `Made ${date}`,
@@ -670,6 +671,9 @@ export const en: Text = {
   rename: 'Change the name',
   renameHint: 'The new name is also shown on reports of earlier years.',
   renamed: 'The name is changed.',
+  renameWhich: (organization) => `Change the name of ${organization}`,
+  renamedBy: (was, who, operator, when) =>
+    `Changed from “${was}” by ${who}${operator ? ', who runs this service,' : ''} ${when}`,
   withAccess: 'Have access',
   oneAdministrator:
     'There is only one administrator. Consider giving someone else the role too, so that you are not locked out if someone leaves.',

@@ -43,7 +43,7 @@ Secrets can be in files instead: `LEDGER_DATABASE_URL_FILE` names one that has `
 | --------------------------------- | --------------------------------------------------------------------------- |
 | `LEDGER_PUBLIC_URL`               | Required. Where browsers reach it, such as `https://regnskap.example.org`   |
 | `LEDGER_DATABASE_URL`             | Required. `postgres://user:password@host/database`                          |
-| `LEDGER_OPERATOR_EMAILS`          | Required. Who may make organizations, between commas                        |
+| `LEDGER_OPERATOR_EMAILS`          | Required. Who may make and rename organizations, between commas             |
 | `LEDGER_GOOGLE_CLIENT_ID`         | With `LEDGER_GOOGLE_CLIENT_SECRET`, sign-in with Google                     |
 | `LEDGER_MICROSOFT_CLIENT_ID`      | With `LEDGER_MICROSOFT_CLIENT_SECRET`, sign-in with Microsoft               |
 | `LEDGER_GITHUB_CLIENT_ID`         | With `LEDGER_GITHUB_CLIENT_SECRET`, sign-in with GitHub                     |

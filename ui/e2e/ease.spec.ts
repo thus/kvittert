@@ -491,6 +491,7 @@ test('gives an organization another name', async ({ page }) => {
   await field.fill(name)
   await field.press('Enter')
   await expect(page.getByText('Navnet er endret.')).toBeVisible()
+  await expect(page.getByText(/^Endret fra «FAU Lia .+» av Tone Two \d/)).toBeVisible()
   await expect(banner(page).getByText(name, { exact: true })).toBeVisible()
   await expectSound(page)
   await page.reload()
@@ -516,20 +517,21 @@ test('tells how much room the receipts take', async ({ page }) => {
 
   await page.setViewportSize({ width: 360, height: 740 })
   await page.goto('/ledgers')
-  const row = storage.getByRole('listitem').filter({ hasText: '2 kvitteringer' }).first()
+  const inUse = page.getByRole('region', { name: 'Regnskap i bruk' })
+  const row = inUse.getByRole('listitem').filter({ hasText: '2 kvitteringer' }).first()
   await expect(row).toContainText('1,5 MB')
   await expectSound(page)
 
   // The rest of the pages is there without it.
   await page.route('**/storage', (route) => route.abort())
-  for (const [path, name] of [
-    ['/ledgers', 'Nytt regnskap'],
-    [`/${id}/people`, 'Inviter'],
+  for (const [path, name, section] of [
+    ['/ledgers', 'Nytt regnskap', inUse],
+    [`/${id}/people`, 'Inviter', storage],
   ] as const) {
     await page.goto(path)
     await expect(page.getByRole('button', { name, exact: true })).toBeVisible()
-    await expect(storage).toBeVisible()
-    await expect(storage.getByRole('listitem')).toHaveCount(0)
+    await expect(section).toBeVisible()
+    await expect(section.getByRole('listitem')).toHaveCount(0)
     await expectSound(page)
   }
 })

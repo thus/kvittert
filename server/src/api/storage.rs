@@ -4,6 +4,7 @@
 use axum::{Router, extract::State, routing::get};
 use serde::Serialize;
 use time::OffsetDateTime;
+use uuid::Uuid;
 
 use super::{Json, organizations::check_operator};
 use crate::{
@@ -44,10 +45,11 @@ struct Storage {
     organizations: Vec<Organization>,
 }
 
-/// One that is in use. It has no ID, as there is nothing to do with it.
+/// One that is in use. Its ID is for changing its name, and lets nobody in.
 #[derive(Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
 struct Organization {
+    id: Uuid,
     name: String,
     #[serde(with = "time::serde::rfc3339")]
     made_at: OffsetDateTime,
@@ -62,7 +64,7 @@ async fn all(State(state): State<AppState>, viewer: Viewer) -> Result<Json<Stora
         .fetch_one(&state.db)
         .await?;
     let organizations = sqlx::query_as(
-        r#"select o.name, o.created_at as made_at, coalesce(r.receipts, 0) as receipts,
+        r#"select o.id, o.name, o.created_at as made_at, coalesce(r.receipts, 0) as receipts,
                   coalesce(r.bytes, 0) as bytes
            from organizations o
                 left join (select organization_id, count(*) as receipts, sum(size) as bytes

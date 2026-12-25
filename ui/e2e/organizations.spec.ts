@@ -107,15 +107,29 @@ test('makes one for someone else, and is then out of it', async ({ page, browser
   // All that is left of it here is how much room it takes.
   await expect(page.getByText(bakken)).toHaveCount(1)
   await expect(page.getByRole('link', { name: bakken })).toHaveCount(0)
-  const storage = page.getByRole('region', { name: 'Plass brukt' })
+  const storage = page.getByRole('region', { name: 'Regnskap i bruk' })
   const used = storage.getByRole('listitem').filter({ hasText: bakken })
-  await expect(used).toContainText(/Opprettet .+ · Ingen kvitteringer/)
+  await expect(used).toContainText(/Opprettet .+Ingen kvitteringer/)
   await expect(storage.getByText(/^Hele databasen er på [\d,]+ MB\./)).toBeVisible()
   await expectSound(page)
   await olav.reload()
   await expect(olav.getByRole('region', { name: 'Plass brukt' })).toContainText(
     'Ingen kvitteringer',
   )
+  // But for its name, which its administrators are told of.
+  await used.getByRole('button', { name: `Endre navnet på ${bakken}` }).click()
+  await dialog.getByLabel('Navn på organisasjonen').fill(`${bakken} skole`)
+  await expectSound(page)
+  await dialog.getByRole('button', { name: 'Lagre' }).click()
+  await expect(page.getByRole('status')).toHaveText('Navnet er endret.')
+  await expect(used).toContainText(`${bakken} skole`)
+  await expect(used.getByRole('button')).toBeFocused()
+  await expectSound(page)
+  await olav.reload()
+  await expect(
+    olav.getByText(`Endret fra «${bakken}» av Tone Two, som driver løsningen,`),
+  ).toBeVisible()
+  await expectSound(olav)
   await page.goto(`/${id}/entries`)
   await expect(page.getByRole('heading', { name: 'Finnes ikke' })).toBeVisible()
   // One is brought back to where one belongs, also from the address of another.
@@ -157,6 +171,21 @@ test('deletes one that nobody came to', async ({ page }) => {
   await dialog.getByLabel('Hvem er den til?').fill('Per')
   await dialog.getByRole('button', { name: 'Opprett' }).click()
   await dialog.getByRole('button', { name: 'Lukk' }).click()
+  // Another name moves it in the list, and one stays at it.
+  await page.getByRole('button', { name: 'Nytt regnskap' }).click()
+  await dialog.getByLabel('Navn på organisasjonen').fill(`Gal ${run}`)
+  await dialog.getByLabel('Hvem er den til?').fill('Per')
+  await dialog.getByRole('button', { name: 'Opprett' }).click()
+  await dialog.getByRole('button', { name: 'Lukk' }).click()
+  const rows = page.getByRole('region', { name: 'Venter på administrator' }).getByRole('listitem')
+  await expect(rows.filter({ hasText: run })).toHaveText([/^Feil/, /^Gal/])
+  await page.getByRole('button', { name: `Endre navnet på Gal ${run}` }).click()
+  await dialog.getByLabel('Navn på organisasjonen').fill(`Aller ${run}`)
+  await dialog.getByRole('button', { name: 'Lagre' }).click()
+  await expect(rows.filter({ hasText: run })).toHaveText([/^Aller/, /^Feil/])
+  await expect(page.getByRole('button', { name: `Endre navnet på Aller ${run}` })).toBeFocused()
+  await page.getByRole('button', { name: `Slett Aller ${run}` }).click()
+  await expect(page.getByRole('status')).toHaveText(`Aller ${run} er slettet.`)
   await page.getByRole('button', { name: `Slett Feil ${run}` }).click()
   await expect(page.getByRole('status')).toHaveText(`Feil ${run} er slettet.`)
   await expect(page.getByRole('button', { name: `Slett Feil ${run}` })).toHaveCount(0)

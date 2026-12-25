@@ -6,9 +6,10 @@ import { api, type Storage, type WaitingOrganization } from '../api'
 import InviteDialog from '../components/InviteDialog.vue'
 import LoadFailed from '../components/LoadFailed.vue'
 import OrganizationDialog from '../components/OrganizationDialog.vue'
+import RenameDialog from '../components/RenameDialog.vue'
 import { formatSize } from '../files'
 import { followFocus } from '../focus'
-import { useMe } from '../session'
+import { useMe, type Me } from '../session'
 import { errorText, formatMoment, rolesText, t } from '../text'
 import { useAction, useLoad } from '../useLoad'
 import SetUpView from './SetUpView.vue'
@@ -29,7 +30,11 @@ const { data, error, reload } = useLoad(
       : Promise.resolve([]),
 )
 /** On its own, as the rest is of use without it. */
-const { data: storage, error: storageError } = useLoad(
+const {
+  data: storage,
+  error: storageError,
+  reload: reloadStorage,
+} = useLoad(
   () => null,
   () => (me.operator && !beginning ? api.get<Storage>('/api/storage') : Promise.resolve(undefined)),
 )
@@ -42,7 +47,9 @@ if (!beginning) {
 const { busy, error: withdrawError, run } = useAction()
 const making = ref(false)
 const renewing = ref<WaitingOrganization>()
-const withdrawn = ref<string>()
+const renaming = ref<{ id: string; name: string }>()
+/** What was done last. */
+const done = ref<() => string>()
 const makeButton = useTemplateRef<HTMLButtonElement>('makeButton')
 const waiting = computed(() => data.value ?? [])
 
@@ -51,19 +58,67 @@ const details = ({ invited, expiresAt, expired }: WaitingOrganization) =>
     ? t.organizations.noLink
     : `${t.organizations.invited(invited)} · ${(expired ? t.expired : t.expires)(formatMoment(expiresAt))}`
 
+const detailsOf = ({ madeAt, receipts, bytes }: Storage['organizations'][number]) => [
+  t.organizations.made(formatMoment(madeAt)),
+  t.organizations.receipts(receipts),
+  ...(receipts > 0 ? [formatSize(bytes, t.locale)] : []),
+]
+
+function startRename({ id, name }: { id: string; name: string }) {
+  done.value = undefined
+  withdrawError.value = undefined
+  renaming.value = { id, name }
+}
+
+/** Has the name of `id` be `name` wherever it is shown, before it is asked for. */
+function setName(id: string, name: string) {
+  const named = <T extends { id: string; name: string }>(each: T): T =>
+    each.id === id ? { ...each, name } : each
+  data.value = data.value?.map(named)
+  if (storage.value) {
+    const organizations = storage.value.organizations.map(named)
+    storage.value = { ...storage.value, organizations }
+  }
+  const own = me.organizations.find((each) => each.id === id)
+  if (own) own.name = name
+}
+
+/** Shows the names as they are, also where one is a member, and stays at the one of `id`. */
+async function lookUpNames(id: string) {
+  const [now] = await Promise.all([
+    api.get<Me>('/api/me').catch(() => undefined),
+    reload(),
+    reloadStorage(),
+  ])
+  for (const each of me.organizations) {
+    each.name = now?.organizations.find((one) => one.id === each.id)?.name ?? each.name
+  }
+  await nextTick()
+  // It is lost as the row is moved or gone.
+  if (document.activeElement !== document.body) return
+  const button = document.querySelector<HTMLElement>(`[data-rename="${id}"]`)
+  ;(button ?? makeButton.value)?.focus()
+}
+
+async function renamed(id: string, name: string) {
+  done.value = () => t.renamed
+  setName(id, name)
+  await lookUpNames(id)
+}
+
 function begin(what?: WaitingOrganization) {
-  withdrawn.value = undefined
+  done.value = undefined
   withdrawError.value = undefined
   if (what) renewing.value = what
   else making.value = true
 }
 
 async function withdraw({ id, name }: WaitingOrganization) {
-  withdrawn.value = undefined
+  done.value = undefined
   const ok = await run(() => api.delete(`/api/organizations/${id}`))
   // Also as someone has come to it meanwhile.
   await reload()
-  if (ok) withdrawn.value = name
+  if (ok) done.value = () => t.setting.deleted(name)
   await nextTick()
   makeButton.value?.focus()
 }
@@ -87,9 +142,7 @@ async function withdraw({ id, name }: WaitingOrganization) {
     </div>
     <div class="stack">
       <p v-if="withdrawError" class="notice bad" role="alert">{{ errorText(withdrawError) }}</p>
-      <p :class="withdrawn ? 'notice' : 'sr-only'" role="status">
-        {{ withdrawn ? t.setting.deleted(withdrawn) : '' }}
-      </p>
+      <p :class="done ? 'notice' : 'sr-only'" role="status">{{ done?.() }}</p>
       <p v-if="me.organizations.length === 0" class="empty">{{ t.organizations.none }}</p>
       <ul v-else class="list" :aria-label="t.organizations.all">
         <li v-for="each in me.organizations" :key="each.id">
@@ -108,6 +161,15 @@ async function withdraw({ id, name }: WaitingOrganization) {
               <p class="small quiet">{{ details(each) }}</p>
             </div>
             <div class="do">
+              <button
+                type="button"
+                class="btn small"
+                :data-rename="each.id"
+                :aria-label="t.renameWhich(each.name)"
+                @click="startRename(each)"
+              >
+                {{ t.change }}
+              </button>
               <button
                 type="button"
                 class="btn small"
@@ -134,21 +196,26 @@ async function withdraw({ id, name }: WaitingOrganization) {
         class="stack tight"
         :aria-labelledby="`${id}-storage`"
       >
-        <h2 :id="`${id}-storage`">{{ t.organizations.storage }}</h2>
-        <p class="hint">{{ t.organizations.storageHint }}</p>
+        <h2 :id="`${id}-storage`">{{ t.organizations.inUse }}</h2>
+        <p class="hint">{{ t.organizations.inUseHint }}</p>
         <p v-if="!storage" class="notice bad">{{ errorText(storageError) }}</p>
         <ul v-else-if="storage.organizations.length > 0" class="list">
-          <li v-for="(each, index) in storage.organizations" :key="index" class="used">
+          <li v-for="each in storage.organizations" :key="each.id" class="used">
             <div class="who">
               <p class="name">{{ each.name }}</p>
               <p class="small quiet">
-                {{ t.organizations.made(formatMoment(each.madeAt)) }} ·
-                {{ t.organizations.receipts(each.receipts) }}
+                <span v-for="text in detailsOf(each)" :key="text" class="detail">{{ text }}</span>
               </p>
             </div>
-            <span v-if="each.receipts > 0" class="size">
-              {{ formatSize(each.bytes, t.locale) }}
-            </span>
+            <button
+              type="button"
+              class="btn small"
+              :data-rename="each.id"
+              :aria-label="t.renameWhich(each.name)"
+              @click="startRename(each)"
+            >
+              {{ t.change }}
+            </button>
           </li>
         </ul>
         <p v-if="storage" class="small quiet">
@@ -157,6 +224,13 @@ async function withdraw({ id, name }: WaitingOrganization) {
       </section>
     </div>
     <OrganizationDialog v-if="making" @made="reload" @close="making = false" />
+    <RenameDialog
+      v-if="renaming"
+      :organization="renaming"
+      @renamed="renamed(renaming.id, $event)"
+      @unsure="lookUpNames(renaming.id)"
+      @close="renaming = undefined"
+    />
     <InviteDialog
       v-if="renewing"
       :organization="renewing.id"
@@ -194,19 +268,27 @@ li {
   overflow-wrap: anywhere;
 }
 
-/* The size stays beside the name on phones. */
+/* The button stays beside the name on phones. */
 .used {
   flex-wrap: nowrap;
 }
 
-.size {
+.used > .btn {
   flex: none;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+}
+
+/* Each is broken between lines only as a whole. */
+.detail {
+  display: inline-block;
+}
+
+.detail:not(:last-child)::after {
+  content: '\a0·\a0';
 }
 
 .do {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 </style>

@@ -7,7 +7,7 @@ import { useDialog } from '../useDialog'
 import { useAction } from '../useLoad'
 
 /** Gives an organization another name. */
-const { organization } = defineProps<{ organization: Organization }>()
+const { organization } = defineProps<{ organization: Pick<Organization, 'id' | 'name'> }>()
 const emit = defineEmits<{ close: []; renamed: [name: string]; unsure: [] }>()
 
 const id = useId()

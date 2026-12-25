@@ -1,12 +1,13 @@
 //! Making organizations, which those named in the configuration do: for
 //! themselves, or for someone else, whose accounts they then never see: only
-//! how much room they take (`storage`).
+//! how much room they take (`storage`). They can also change the names, as its
+//! own administrators can.
 
 use axum::{
     Router,
     extract::State,
     http::StatusCode,
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -29,6 +30,7 @@ pub(super) fn routes() -> Router<AppState> {
     Router::new()
         .route("/organizations", get(waiting).post(make))
         .route("/organizations/{organization}", delete(withdraw))
+        .route("/organizations/{organization}/name", put(rename))
         .route(
             "/organizations/{organization}/first-invitation",
             post(invite_anew),
@@ -168,6 +170,59 @@ async fn begin(
     .fetch_one(&mut *tx)
     .await?;
     if waits { Ok(tx) } else { Err(Error::NotFound) }
+}
+
+#[derive(Deserialize)]
+struct Name {
+    name: String,
+}
+
+/// Gives an organization another name, by an administrator of it or by who
+/// may make them, which its administrators are then told.
+async fn rename(
+    State(state): State<AppState>,
+    viewer: Viewer,
+    Path(Item { organization }): Path<Item>,
+    Json(new): Json<Name>,
+) -> Result<StatusCode> {
+    let mut tx = state.db.begin().await?;
+    let was: Option<String> = sqlx::query_scalar(
+        "select name from organizations where id = $1 and withdrawn_at is null
+         for no key update",
+    )
+    .bind(organization)
+    .fetch_optional(&mut *tx)
+    .await?;
+    // Read once it is locked, as who has access may have changed meanwhile.
+    let administrator: Option<bool> = sqlx::query_scalar(
+        "select administrator from members where organization_id = $1 and user_id = $2",
+    )
+    .bind(organization)
+    .bind(viewer.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let own = administrator == Some(true);
+    if !own && !viewer.operator {
+        return Err(administrator.map_or(Error::NotFound, |_| Error::Forbidden("not_allowed")));
+    }
+    let was = was.ok_or(Error::NotFound)?;
+    let name = line("name", &new.name, 100)?;
+    if name == was {
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    sqlx::query("update organizations set name = $2 where id = $1")
+        .bind(organization)
+        .bind(&name)
+        .execute(&mut *tx)
+        .await?;
+    let mut detail = json!({ "was": was, "is": name });
+    if !own {
+        detail["operator"] = json!(true);
+    }
+    let kind = Kind::OrganizationRenamed;
+    changes::add(&mut tx, organization, viewer.id, kind, detail).await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Withdraws the invitation there is, if any.
