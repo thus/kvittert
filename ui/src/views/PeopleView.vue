@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useId, useTemplateRef, watchEffect } from 'vue'
 
-import { api, type Invitation, type People, type Person } from '../api'
+import { api, type Invitation, type People, type Person, type Used } from '../api'
 import InviteDialog from '../components/InviteDialog.vue'
 import LoadFailed from '../components/LoadFailed.vue'
 import MemberDialog from '../components/MemberDialog.vue'
 import RenameDialog from '../components/RenameDialog.vue'
+import { formatSize } from '../files'
 import { followFocus } from '../focus'
 import { providerLabel, useMe, useOrganization, type Me, type SignInOption } from '../session'
 import { errorText, formatMoment, rolesText, t } from '../text'
@@ -28,6 +29,11 @@ const { data, error, reload } = useLoad(
     ])
     return { ...people, options }
   },
+)
+/** On its own, as the rest is of use without it. */
+const { data: used, error: usedError } = useLoad(
+  () => null,
+  () => (administrator ? api.get<Used>(`${path}/storage`) : Promise.resolve(undefined)),
 )
 followFocus(() => data.value !== undefined || !administrator)
 const { busy, error: withdrawError, run } = useAction()
@@ -218,6 +224,19 @@ async function withdraw(invitation: Invitation) {
             </button>
           </li>
         </ul>
+      </section>
+      <section v-if="used || usedError" :aria-labelledby="`${id}-storage`">
+        <h2 :id="`${id}-storage`">{{ t.organizations.storage }}</h2>
+        <p v-if="!used" class="notice bad">{{ errorText(usedError) }}</p>
+        <ul v-else class="list">
+          <li>
+            <span>{{ t.organizations.receipts(used.receipts) }}</span>
+            <span v-if="used.receipts > 0">
+              {{ formatSize(used.bytes, t.locale) }}
+            </span>
+          </li>
+        </ul>
+        <p class="hint below">{{ t.organizations.storageOwnHint }}</p>
       </section>
     </div>
     <RenameDialog

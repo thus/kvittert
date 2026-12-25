@@ -104,7 +104,18 @@ test('makes one for someone else, and is then out of it', async ({ page, browser
 
   await page.reload()
   await expect(page.getByRole('heading', { level: 1, name: 'Alle regnskap' })).toBeVisible()
-  await expect(page.getByText(bakken)).toHaveCount(0)
+  // All that is left of it here is how much room it takes.
+  await expect(page.getByText(bakken)).toHaveCount(1)
+  await expect(page.getByRole('link', { name: bakken })).toHaveCount(0)
+  const storage = page.getByRole('region', { name: 'Plass brukt' })
+  const used = storage.getByRole('listitem').filter({ hasText: bakken })
+  await expect(used).toContainText(/Opprettet .+ · Ingen kvitteringer/)
+  await expect(storage.getByText(/^Hele databasen er på [\d,]+ MB\./)).toBeVisible()
+  await expectSound(page)
+  await olav.reload()
+  await expect(olav.getByRole('region', { name: 'Plass brukt' })).toContainText(
+    'Ingen kvitteringer',
+  )
   await page.goto(`/${id}/entries`)
   await expect(page.getByRole('heading', { name: 'Finnes ikke' })).toBeVisible()
   // One is brought back to where one belongs, also from the address of another.

@@ -738,7 +738,7 @@ async fn who_makes_one_for_others_has_no_way_into_it() {
             true
         );
 
-        // From now on it is as if it were not there.
+        // From now on there is nothing they can do with it.
         assert_eq!(waiting().await, json!([]));
         app.post(&ada, &first, json!({"name": "Ada"}))
             .await
@@ -760,6 +760,59 @@ async fn who_makes_one_for_others_has_no_way_into_it() {
         app.get(&kari, "/api/organizations")
             .await
             .refused(403, "not_allowed");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_room_each_takes_is_told_without_a_way_in() {
+    with_app(async |app| {
+        let (ada, own) = app.organization().await;
+        let (path, token) = app.organization_for(&ada, "Kari").await;
+        let all = async || app.get(&ada, "/api/storage").await.ok().json();
+        // Not of one that nobody has come to.
+        assert_eq!(all().await["organizations"].as_array().unwrap().len(), 1);
+        let (_, kari) = app.sign_in_by("kari", &format!("invitation={token}")).await;
+        let kari = kari.unwrap();
+        for size in [1000, 234] {
+            sqlx::query(
+                "insert into receipts (organization_id, name, media_type, content, uploaded_by)
+                 values ($1, 'a.pdf', 'application/pdf', $2, $3)",
+            )
+            .bind(path.rsplit('/').next().unwrap().parse::<Uuid>().unwrap())
+            .bind(vec![0_u8; size])
+            .bind(app.id(&kari).await.parse::<Uuid>().unwrap())
+            .execute(&app.db)
+            .await
+            .unwrap();
+        }
+
+        let mut told = all().await;
+        assert!(told["database"].as_i64().unwrap() > 1234);
+        for each in told["organizations"].as_array_mut().unwrap() {
+            let made = each.as_object_mut().unwrap().remove("madeAt").unwrap();
+            assert!(made.as_str().unwrap().starts_with("20"), "{made}");
+        }
+        // The largest first, and nothing more than this.
+        assert_eq!(
+            told["organizations"],
+            json!([
+                {"name": "FAU Bakken", "receipts": 2, "bytes": 1234},
+                {"name": "FAU Solbakken", "receipts": 0, "bytes": 0},
+            ])
+        );
+        app.get(&kari, "/api/storage")
+            .await
+            .refused(403, "not_allowed");
+
+        let of = |path: &str| format!("{path}/storage");
+        let used = app.get(&kari, &of(&path)).await.ok().json();
+        assert_eq!(used, json!({"receipts": 2, "bytes": 1234}));
+        let used = app.get(&ada, &of(&own)).await.ok().json();
+        assert_eq!(used, json!({"receipts": 0, "bytes": 0}));
+        app.get(&ada, &of(&path)).await.refused(404, "not_found");
+        let liv = app.join(&ada, &own, "liv", TREASURER).await;
+        app.get(&liv, &of(&own)).await.refused(403, "not_allowed");
     })
     .await;
 }

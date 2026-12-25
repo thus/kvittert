@@ -134,10 +134,21 @@ export const en: Text = {
     who: 'Who is to be its administrator?',
     someoneElse: 'Someone else',
     myself: 'I am',
-    whoHint: 'You give them a link, and they then run it themselves. You do not get to see it.',
+    whoHint:
+      'You give them a link, and they then run it themselves. You see its name, when it was made, and how many receipts it has and the space they take, but cannot open it.',
     once: 'It is shown only now. If you lose it, you can make a new one.',
     waiting: 'Waiting for an administrator',
-    waitingHint: 'Once the first one has used their link, only its members see it here.',
+    waitingHint: 'Once the first one has used their link, only its members can open it.',
+    storage: 'Space used',
+    storageHint:
+      'The receipts of each. You do not see what is recorded where you are not a member.',
+    storageOwnHint:
+      'Whoever runs this service also sees this, the name and when it was made. To open it here, they must be a member.',
+    receipts: (count) =>
+      count === 0 ? 'No receipts' : count === 1 ? '1\xa0receipt' : `${String(count)}\xa0receipts`,
+    made: (date) => `Made ${date}`,
+    database: (size) =>
+      `The whole database is ${size}. It also has entries, bank transactions and the log.`,
     invited: (name) => `Link for ${name}`,
     noLink: 'Has no link',
     newLink: 'New link',

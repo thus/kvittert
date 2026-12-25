@@ -496,3 +496,40 @@ test('gives an organization another name', async ({ page }) => {
   await page.reload()
   await expect(banner(page).getByText(name, { exact: true })).toBeVisible()
 })
+
+test('tells how much room the receipts take', async ({ page }) => {
+  const { id } = await withNew(page)
+  const upload = async (size: number) => {
+    const data = Buffer.alloc(size)
+    data.write('%PDF-1.7')
+    const path = `/api/organizations/${id}/receipts?name=a.pdf`
+    expect((await page.request.post(path, { data, headers })).ok()).toBe(true)
+  }
+  const storage = page.getByRole('region', { name: 'Plass brukt' })
+  await upload(1024 * 1024)
+  await page.goto(`/${id}/people`)
+  await expect(storage.getByRole('listitem')).toHaveText(/^1\skvittering\s*1 MB$/)
+  await upload(1024 * 512)
+  await page.reload()
+  await expect(storage.getByRole('listitem')).toHaveText(/^2\skvitteringer\s*1,5 MB$/)
+  await expectSound(page)
+
+  await page.setViewportSize({ width: 360, height: 740 })
+  await page.goto('/ledgers')
+  const row = storage.getByRole('listitem').filter({ hasText: '2 kvitteringer' }).first()
+  await expect(row).toContainText('1,5 MB')
+  await expectSound(page)
+
+  // The rest of the pages is there without it.
+  await page.route('**/storage', (route) => route.abort())
+  for (const [path, name] of [
+    ['/ledgers', 'Nytt regnskap'],
+    [`/${id}/people`, 'Inviter'],
+  ] as const) {
+    await page.goto(path)
+    await expect(page.getByRole('button', { name, exact: true })).toBeVisible()
+    await expect(storage).toBeVisible()
+    await expect(storage.getByRole('listitem')).toHaveCount(0)
+    await expectSound(page)
+  }
+})

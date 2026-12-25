@@ -1,5 +1,6 @@
 //! Making organizations, which those named in the configuration do: for
-//! themselves, or for someone else, whose accounts they then never see.
+//! themselves, or for someone else, whose accounts they then never see: only
+//! how much room they take (`storage`).
 
 use axum::{
     Router,
@@ -40,7 +41,7 @@ const FIRST: Roles = Roles {
     administrator: true,
 };
 
-fn check_operator(viewer: &Viewer) -> Result<()> {
+pub(super) fn check_operator(viewer: &Viewer) -> Result<()> {
     if viewer.operator {
         Ok(())
     } else {
@@ -61,8 +62,7 @@ struct Waiting {
     expired: bool,
 }
 
-/// Those that wait for their first administrator. Of the others, who may
-/// make them knows nothing but what they are a member of.
+/// Those that wait for their first administrator.
 async fn waiting(State(state): State<AppState>, viewer: Viewer) -> Result<Json<Vec<Waiting>>> {
     check_operator(&viewer)?;
     let waiting = sqlx::query_as(

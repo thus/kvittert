@@ -59,6 +59,19 @@ export interface MadeOrganization {
   invitation: MadeInvitation | null
 }
 
+/** How much room its receipts take. */
+export interface Used {
+  receipts: number
+  bytes: number
+}
+
+/** That of all in use, for those who may make them. */
+export interface Storage {
+  /** Of the whole database, in bytes. */
+  database: number
+  organizations: (Used & { name: string; madeAt: string })[]
+}
+
 /** One that waits for its first administrator, as those who may make them see it. */
 export interface WaitingOrganization {
   id: string

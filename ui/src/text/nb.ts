@@ -134,11 +134,26 @@ export const nb = {
     who: 'Hvem skal være administrator?',
     someoneElse: 'Noen andre',
     myself: 'Jeg',
-    whoHint: 'De får en lenke av deg, og styrer så regnskapet selv. Du får ikke se det.',
+    whoHint:
+      'De får en lenke av deg, og styrer så regnskapet selv. Du ser navnet, når det ble opprettet, og hvor mange kvitteringer det har og plassen de tar, men kan ikke åpne det.',
     once: 'Den vises bare nå. Mister du den, kan du lage en ny.',
     waiting: 'Venter på administrator',
     waitingHint:
-      'Når den første har brukt lenken sin, vises regnskapet bare for dem som er med i det.',
+      'Når den første har brukt lenken sin, er det bare de som er med, som kan åpne regnskapet.',
+    storage: 'Plass brukt',
+    storageHint:
+      'Kvitteringene i hvert regnskap. Du ser ikke hva som er ført i regnskap du ikke er med i.',
+    storageOwnHint:
+      'Den som driver løsningen, ser også dette, navnet på regnskapet og når det ble opprettet. For å åpne det her må de være med i det.',
+    receipts: (count: number) =>
+      count === 0
+        ? 'Ingen kvitteringer'
+        : count === 1
+          ? '1\xa0kvittering'
+          : `${String(count)}\xa0kvitteringer`,
+    made: (date: string) => `Opprettet ${date}`,
+    database: (size: string) =>
+      `Hele databasen er på ${size}. Den har også bilag, banktransaksjoner og logg.`,
     invited: (name: string) => `Lenke til ${name}`,
     noLink: 'Har ingen lenke',
     newLink: 'Ny lenke',

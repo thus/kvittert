@@ -286,9 +286,14 @@ do not follow it. Reports have the name of today, also those of earlier years.
 
 **Made by who runs the server**, those in `LEDGER_OPERATOR_EMAILS`, for themselves or for someone else. In the
 latter case they get a link for its first administrator, and never have access themselves. Until that is used,
-they can make a new link in place of it, or withdraw the organization. After that they do not even see that it
-is there. Whoever runs the server could still read the database and its backups, so it takes an agreement with
-the others on how their data is handled.
+they can make a new link in place of it, or withdraw the organization. After that they see
+of it only its name, when it was made, how many receipts it has, and how much room those take. Whoever runs the
+server could still read the database and its backups, so it takes an agreement with the others on how their data
+is handled.
+
+**How much room each takes** is at `/ledgers` for them, and on the People page for the organization's own
+administrators. It counts the receipts, which are nearly all there is. Their sizes are stored, so it is summed
+when asked for. There is no limit for each, as it could stop a treasurer midway.
 
 Not made yet: deleting all that is of an organization that leaves. A backup is of all of them, and so is
 restoring it.
