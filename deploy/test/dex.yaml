@@ -1,6 +1,6 @@
 # The sign-in provider of compose.test.yaml, with the users of the tests.
 # Everyone's password is "password".
-issuer: http://dex-ledger-test.localhost:5606
+issuer: http://dex-kvittert-test.localhost:5606
 
 storage:
   type: memory
@@ -14,16 +14,16 @@ oauth2:
 enablePasswordDB: true
 
 staticClients:
-  - id: ledger
+  - id: kvittert
     name: Kvittert
-    secret: ledger-test-secret
+    secret: kvittert-test-secret
     redirectURIs:
-      - http://ledger-test.localhost:8391/auth/callback
+      - http://kvittert-test.localhost:8391/auth/callback
     postLogoutRedirectURIs:
-      - http://ledger-test.localhost:8391/signed-out
+      - http://kvittert-test.localhost:8391/signed-out
 
 staticPasswords:
-  # Who makes the organization, by LEDGER_OPERATOR_EMAILS.
+  # Who makes the organization, by KVITTERT_OPERATOR_EMAILS.
   - email: ada@example.test
     username: ada
     name: Ada Admin

@@ -12,7 +12,7 @@ test('signs in to where one was going, and out', async ({ page }) => {
   // Of the only organization there is.
   await expect(page).toHaveURL(/\/[\da-f-]{36}\/people$/)
   const cookies = await page.context().cookies()
-  const session = cookies.find((cookie) => cookie.name === 'ledger_session')
+  const session = cookies.find((cookie) => cookie.name === 'kvittert_session')
   expect(session).toMatchObject({ httpOnly: true, sameSite: 'Lax' })
 
   await page.getByRole('button', { name: 'Logg ut' }).click()

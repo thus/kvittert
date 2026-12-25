@@ -68,7 +68,7 @@ oauth2:
   grantTypes: [authorization_code, refresh_token]
 enablePasswordDB: true
 staticClients:
-  - id: ledger
+  - id: kvittert
     name: Kvittert
     secret: $(quote "$secret")
     redirectURIs: ["https://$host/auth/callback"]

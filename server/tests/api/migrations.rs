@@ -5,11 +5,11 @@ use super::*;
 /// What `sql` gives as text, in a database with all of `MIGRATOR` up to
 /// `version`, `before`, and then the rest.
 async fn migrated(version: i64, before: &str, sql: &str) -> Vec<String> {
-    let url = env::var("LEDGER_TEST_DATABASE_URL")
-        .unwrap_or_else(|_| "postgres://ledger:ledger@127.0.0.1:5504/postgres".to_owned());
+    let url = env::var("KVITTERT_TEST_DATABASE_URL")
+        .unwrap_or_else(|_| "postgres://kvittert:kvittert@127.0.0.1:5504/postgres".to_owned());
     let options: PgConnectOptions = url.parse().unwrap();
     let mut admin = options.connect().await.unwrap();
-    let name = format!("ledger_test_{}", Uuid::new_v4().simple());
+    let name = format!("kvittert_test_{}", Uuid::new_v4().simple());
     sqlx::raw_sql(AssertSqlSafe(format!("create database {name}")))
         .execute(&mut admin)
         .await

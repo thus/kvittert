@@ -8,7 +8,7 @@
 # starts it. scripts/deploy does so from afar, with the image built where it
 # runs. README.md here tells the whole of it.
 
-name: ledger-server
+name: kvittert-server
 
 x-defaults: &defaults
   restart: unless-stopped
@@ -65,30 +65,30 @@ services:
     labels: &files
       # Changes with what is in secrets/ and backup/, which Compose does not
       # look into, so that the containers are made anew.
-      ledger.files: ${FILES_HASH:-}
+      kvittert.files: ${FILES_HASH:-}
     environment:
-      LEDGER_PUBLIC_URL: https://${APP_HOST}
-      LEDGER_DATABASE_URL_FILE: /run/secrets/database-url
+      KVITTERT_PUBLIC_URL: https://${APP_HOST}
+      KVITTERT_DATABASE_URL_FILE: /run/secrets/database-url
       # What is empty has its default, or is off. A secret in an empty file
       # is none. With DEX, Dex is the organization's provider, which ./up
       # sees is not configured too.
-      LEDGER_OIDC_ISSUER: ${OIDC_ISSUER:-${DEX:+https://${APP_HOST}/dex}}
-      LEDGER_OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-${DEX:+ledger}}
-      LEDGER_OIDC_CLIENT_SECRET_FILE: /run/secrets/oidc-client-secret
-      LEDGER_OIDC_SCOPES: ${OIDC_SCOPES:-}
-      LEDGER_OIDC_NAME: ${OIDC_NAME:-${DEX:+${DEX_NAME:-}}}
-      LEDGER_OIDC_KIND: ${DEX:+password}
+      KVITTERT_OIDC_ISSUER: ${OIDC_ISSUER:-${DEX:+https://${APP_HOST}/dex}}
+      KVITTERT_OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-${DEX:+kvittert}}
+      KVITTERT_OIDC_CLIENT_SECRET_FILE: /run/secrets/oidc-client-secret
+      KVITTERT_OIDC_SCOPES: ${OIDC_SCOPES:-}
+      KVITTERT_OIDC_NAME: ${OIDC_NAME:-${DEX:+${DEX_NAME:-}}}
+      KVITTERT_OIDC_KIND: ${DEX:+password}
       # Where the server itself reaches Dex: on the network of the two,
       # rather than by the public name through Caddy.
-      LEDGER_OIDC_INTERNAL_URL: ${DEX:+http://dex:5556/dex}
-      LEDGER_GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
-      LEDGER_GOOGLE_CLIENT_SECRET_FILE: /run/secrets/google-client-secret
-      LEDGER_MICROSOFT_CLIENT_ID: ${MICROSOFT_CLIENT_ID:-}
-      LEDGER_MICROSOFT_CLIENT_SECRET_FILE: /run/secrets/microsoft-client-secret
-      LEDGER_GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
-      LEDGER_GITHUB_CLIENT_SECRET_FILE: /run/secrets/github-client-secret
-      LEDGER_OPERATOR_EMAILS: ${OPERATOR_EMAILS:-}
-      LEDGER_SESSION_HOURS: ${SESSION_HOURS:-}
+      KVITTERT_OIDC_INTERNAL_URL: ${DEX:+http://dex:5556/dex}
+      KVITTERT_GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      KVITTERT_GOOGLE_CLIENT_SECRET_FILE: /run/secrets/google-client-secret
+      KVITTERT_MICROSOFT_CLIENT_ID: ${MICROSOFT_CLIENT_ID:-}
+      KVITTERT_MICROSOFT_CLIENT_SECRET_FILE: /run/secrets/microsoft-client-secret
+      KVITTERT_GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      KVITTERT_GITHUB_CLIENT_SECRET_FILE: /run/secrets/github-client-secret
+      KVITTERT_OPERATOR_EMAILS: ${OPERATOR_EMAILS:-}
+      KVITTERT_SESSION_HOURS: ${SESSION_HOURS:-}
     secrets:
       - database-url
       - oidc-client-secret
@@ -180,7 +180,7 @@ services:
 # others on the server.
 secrets:
   postgres-password: { file: ./secrets/postgres-password }
-  # As the server's own role, ledger, which ./up makes.
+  # As the server's own role, kvittert, which ./up makes.
   database-url: { file: ./secrets/database-url }
   app-password: { file: ./secrets/app-password }
   # That of Dex, made by ./up, if DEX is on.

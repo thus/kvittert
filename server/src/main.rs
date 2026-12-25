@@ -8,7 +8,7 @@ use hyper_util::{
     server::graceful::GracefulShutdown,
     service::TowerToHyperService,
 };
-use ledger::{
+use kvittert::{
     AppState, MIGRATOR, clean_up, config::Config, db, forget_operators, invite_administrator,
     router,
 };
@@ -25,7 +25,7 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    // For the image, which has no shell: `ledger health`.
+    // For the image, which has no shell: `kvittert health`.
     let arguments: Vec<String> = env::args().skip(1).collect();
     match arguments.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => {}
@@ -146,7 +146,7 @@ async fn invite(organization: &str, name: &str) -> Result<()> {
 }
 
 async fn health() -> Result<()> {
-    let port = env::var("LEDGER_LISTEN")
+    let port = env::var("KVITTERT_LISTEN")
         .ok()
         .and_then(|listen| listen.rsplit_once(':')?.1.parse::<u16>().ok())
         .unwrap_or(8080);

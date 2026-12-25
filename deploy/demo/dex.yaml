@@ -1,5 +1,5 @@
 # The sign-in provider of compose.yaml. Everyone's password is "password".
-issuer: http://dex-ledger.localhost:5605
+issuer: http://dex-kvittert.localhost:5605
 
 storage:
   type: memory
@@ -13,14 +13,14 @@ oauth2:
 enablePasswordDB: true
 
 staticClients:
-  - id: ledger
+  - id: kvittert
     name: Kvittert
-    secret: ledger-test-secret
+    secret: kvittert-test-secret
     redirectURIs:
-      - http://ledger.localhost:8390/auth/callback
+      - http://kvittert.localhost:8390/auth/callback
       - http://localhost:5190/auth/callback
     postLogoutRedirectURIs:
-      - http://ledger.localhost:8390/signed-out
+      - http://kvittert.localhost:8390/signed-out
       - http://localhost:5190/signed-out
 
 staticPasswords:

@@ -148,7 +148,7 @@ test('asks before what is written is lost by going to another', async ({ page })
   const { id } = (await (await page.request.get('/api/me')).json()) as { id: string }
   const roles = await page.request.put(`/api/organizations${place}members/${id}`, {
     data: { treasurer: true, administrator: true },
-    headers: { 'x-ledger-request': '1' },
+    headers: { 'x-kvittert-request': '1' },
   })
   expect(roles.ok()).toBe(true)
   await page.goto(`${place}entries/new?kind=expense`)

@@ -47,7 +47,7 @@ pub struct AppState {
 impl AppState {
     pub fn new(db: PgPool, config: Config) -> anyhow::Result<Self> {
         let sign_in = SignIn::new(Settings {
-            app: "ledger",
+            app: "kvittert",
             public_url: &config.public_url,
             providers: &config.providers,
             session_lifetime: config.session_lifetime,
@@ -149,7 +149,7 @@ fn ui(config: &Config) -> Router {
 
 /// A header the UI sends with changes. Browsers let no other site send it,
 /// so a request with it is not forged (with `SameSite` cookies, twice over).
-pub const REQUEST_HEADER: &str = "x-ledger-request";
+pub const REQUEST_HEADER: &str = "x-kvittert-request";
 
 async fn require_own_request(request: Request, next: Next) -> Response {
     let safe = matches!(*request.method(), Method::GET | Method::HEAD);

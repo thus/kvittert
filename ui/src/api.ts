@@ -118,7 +118,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
       method,
       // Which no other site can send (REQUEST_HEADER of the server).
       headers: {
-        'x-ledger-request': '1',
+        'x-kvittert-request': '1',
         'content-type': file ? 'application/octet-stream' : 'application/json',
       },
       ...(body === undefined ? {} : { body: file ? body : JSON.stringify(body) }),

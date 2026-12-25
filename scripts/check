@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 E2E_UID=$(id -u) E2E_GID=$(id -g)
 export E2E_UID E2E_GID
 
-stack() { docker compose -p ledger-test -f compose.test.yaml "$@"; }
+stack() { docker compose -p kvittert-test -f compose.test.yaml "$@"; }
 
 server() {
     cargo fmt --check
@@ -61,7 +61,7 @@ start() {
 }
 
 server_tests() {
-    LEDGER_TEST_DATABASE_URL=postgres://ledger:ledger@127.0.0.1:5504/postgres cargo test --locked
+    KVITTERT_TEST_DATABASE_URL=postgres://kvittert:kvittert@127.0.0.1:5504/postgres cargo test --locked
 }
 
 end_to_end() { stack run --rm e2e; }

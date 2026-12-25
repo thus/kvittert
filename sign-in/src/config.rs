@@ -19,7 +19,7 @@ impl fmt::Debug for Secret {
 type Read = Box<dyn Fn(&str) -> Result<Option<String>>>;
 
 /// Where the configuration is read from, by names without the prefix:
-/// `PUBLIC_URL` is `LEDGER_PUBLIC_URL` of an application with `LEDGER`.
+/// `PUBLIC_URL` is `KVITTERT_PUBLIC_URL` of an application with `KVITTERT`.
 pub struct Vars {
     prefix: String,
     read: Read,

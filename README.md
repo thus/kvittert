@@ -20,7 +20,7 @@ docker compose up -d --wait --build
 docker compose run --rm demo
 ```
 
-Then open <http://ledger.localhost:8390>, and sign in with the password `password` as
+Then open <http://kvittert.localhost:8390>, and sign in with the password `password` as
 
 - `ingrid.solberg@fau.example`, who made the organization, and is an administrator
 - `henrik.aasen@fau.example`, the treasurer
@@ -37,28 +37,28 @@ from.
 
 ## Configuration
 
-Secrets can be in files instead: `LEDGER_DATABASE_URL_FILE` names one that has `LEDGER_DATABASE_URL`, and so on.
+Secrets can be in files instead: `KVITTERT_DATABASE_URL_FILE` names one that has `KVITTERT_DATABASE_URL`, and so on.
 
-| Variable                          |                                                                             |
-| --------------------------------- | --------------------------------------------------------------------------- |
-| `LEDGER_PUBLIC_URL`               | Required. Where browsers reach it, such as `https://regnskap.example.org`   |
-| `LEDGER_DATABASE_URL`             | Required. `postgres://user:password@host/database`                          |
-| `LEDGER_OPERATOR_EMAILS`          | Required. Who may make and rename organizations, between commas             |
-| `LEDGER_GOOGLE_CLIENT_ID`         | With `LEDGER_GOOGLE_CLIENT_SECRET`, sign-in with Google                     |
-| `LEDGER_MICROSOFT_CLIENT_ID`      | With `LEDGER_MICROSOFT_CLIENT_SECRET`, sign-in with Microsoft               |
-| `LEDGER_GITHUB_CLIENT_ID`         | With `LEDGER_GITHUB_CLIENT_SECRET`, sign-in with GitHub                     |
-| `LEDGER_OIDC_ISSUER`              | With `LEDGER_OIDC_CLIENT_ID` and `_CLIENT_SECRET`, sign-in at that provider |
-| `LEDGER_OIDC_INTERNAL_URL`        | Where the server itself reaches that provider, if not at its issuer's URL   |
-| `LEDGER_OIDC_NAME`                | What that provider's button says                                            |
-| `LEDGER_OIDC_KIND`                | `password` if its accounts are usernames and passwords, as at Dex           |
-| `LEDGER_OIDC_SCOPES`              | `openid profile email` unless set                                           |
-| `LEDGER_SESSION_HOURS`            | How long one stays signed in: 8 unless set, and at most 168                 |
-| `LEDGER_DATABASE_MAX_CONNECTIONS` | 16 unless set                                                               |
-| `LEDGER_LISTEN`, `LEDGER_UI_DIR`  | Set in the image                                                            |
+| Variable                             |                                                                               |
+| ------------------------------------ | ----------------------------------------------------------------------------- |
+| `KVITTERT_PUBLIC_URL`                | Required. Where browsers reach it, such as `https://regnskap.example.org`     |
+| `KVITTERT_DATABASE_URL`              | Required. `postgres://user:password@host/database`                            |
+| `KVITTERT_OPERATOR_EMAILS`           | Required. Who may make and rename organizations, between commas               |
+| `KVITTERT_GOOGLE_CLIENT_ID`          | With `KVITTERT_GOOGLE_CLIENT_SECRET`, sign-in with Google                     |
+| `KVITTERT_MICROSOFT_CLIENT_ID`       | With `KVITTERT_MICROSOFT_CLIENT_SECRET`, sign-in with Microsoft               |
+| `KVITTERT_GITHUB_CLIENT_ID`          | With `KVITTERT_GITHUB_CLIENT_SECRET`, sign-in with GitHub                     |
+| `KVITTERT_OIDC_ISSUER`               | With `KVITTERT_OIDC_CLIENT_ID` and `_CLIENT_SECRET`, sign-in at that provider |
+| `KVITTERT_OIDC_INTERNAL_URL`         | Where the server itself reaches that provider, if not at its issuer's URL     |
+| `KVITTERT_OIDC_NAME`                 | What that provider's button says                                              |
+| `KVITTERT_OIDC_KIND`                 | `password` if its accounts are usernames and passwords, as at Dex             |
+| `KVITTERT_OIDC_SCOPES`               | `openid profile email` unless set                                             |
+| `KVITTERT_SESSION_HOURS`             | How long one stays signed in: 8 unless set, and at most 168                   |
+| `KVITTERT_DATABASE_MAX_CONNECTIONS`  | 16 unless set                                                                 |
+| `KVITTERT_LISTEN`, `KVITTERT_UI_DIR` | Set in the image                                                              |
 
-At least one provider is needed. The redirect URI to register with each is `<LEDGER_PUBLIC_URL>/auth/callback`.
+At least one provider is needed. The redirect URI to register with each is `<KVITTERT_PUBLIC_URL>/auth/callback`.
 
-An email in `LEDGER_OPERATOR_EMAILS` counts as its provider vouches for it: of Google only for `gmail.com` and
+An email in `KVITTERT_OPERATOR_EMAILS` counts as its provider vouches for it: of Google only for `gmail.com` and
 the domain of the account's own Workspace, and of Microsoft only for its own domains, such as `outlook.com`, and
 work accounts with the claim `xms_edov`. With the provider's name before it, as `google:you@gmail.com`, it counts
 through that provider alone. An invitation works with any account.
@@ -74,7 +74,7 @@ Node.js 22.18 or later. `KEEP=1` leaves its stack running.
 To work on the UI with changes shown at once, have the server send sign-ins back to Vite:
 
 ```sh
-LEDGER_PUBLIC_URL=http://localhost:5190 docker compose up -d --wait --build
-LEDGER_PUBLIC_URL=http://localhost:5190 docker compose run --rm demo
+KVITTERT_PUBLIC_URL=http://localhost:5190 docker compose up -d --wait --build
+KVITTERT_PUBLIC_URL=http://localhost:5190 docker compose run --rm demo
 cd ui && npm ci && npm run dev
 ```

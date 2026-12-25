@@ -3,14 +3,14 @@
 # that both run at once and browsers keep their cookies apart. scripts/check
 # starts it from nothing and removes it in the end:
 #
-#   http://ledger-test.localhost:8391      the application
-#   http://dex-ledger-test.localhost:5606  the sign-in provider
-#   127.0.0.1:5504                         PostgreSQL, for cargo test
+#   http://kvittert-test.localhost:8391      the application
+#   http://dex-kvittert-test.localhost:5606  the sign-in provider
+#   127.0.0.1:5504                           PostgreSQL, for cargo test
 #
 # By hand: docker compose -f compose.test.yaml up -d --wait --build, then
 # docker compose -f compose.test.yaml run --rm e2e.
 
-name: ledger-test
+name: kvittert-test
 
 services:
   postgres:
@@ -19,20 +19,20 @@ services:
 
   dex:
     extends: { file: compose.yaml, service: dex }
-    volumes: !override ["./deploy/test/dex.yaml:/etc/dex/ledger.yaml:ro"]
+    volumes: !override ["./deploy/test/dex.yaml:/etc/dex/kvittert.yaml:ro"]
     ports: !override ["127.0.0.1:5606:5606"]
     networks: !override
       default:
-        aliases: ["dex-ledger-test.localhost"]
+        aliases: ["dex-kvittert-test.localhost"]
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:5606/healthz"]
 
   app:
     extends: { file: compose.yaml, service: app }
     environment:
-      LEDGER_PUBLIC_URL: http://ledger-test.localhost:8391
-      LEDGER_OIDC_ISSUER: http://dex-ledger-test.localhost:5606
-      LEDGER_OPERATOR_EMAILS: oidc:ada@example.test,oidc:tone@example.test
+      KVITTERT_PUBLIC_URL: http://kvittert-test.localhost:8391
+      KVITTERT_OIDC_ISSUER: http://dex-kvittert-test.localhost:5606
+      KVITTERT_OPERATOR_EMAILS: oidc:ada@example.test,oidc:tone@example.test
     ports: !override ["127.0.0.1:8391:8080"]
     depends_on:
       postgres: { condition: service_healthy }
@@ -52,11 +52,11 @@ services:
     environment:
       HOME: /tmp
       CI: "${CI:-}"
-      LEDGER_URL: http://ledger-test.localhost:8391
+      KVITTERT_URL: http://kvittert-test.localhost:8391
       E2E_FORWARD: 8391=app:8080 5606=dex:5606
     # Browsers know this of such names by themselves; what else calls the
     # application does not.
-    extra_hosts: ["ledger-test.localhost:127.0.0.1"]
+    extra_hosts: ["kvittert-test.localhost:127.0.0.1"]
     volumes: ["./ui:/ui"]
     command: ["npx", "playwright", "test"]
 

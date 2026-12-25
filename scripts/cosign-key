@@ -5,7 +5,7 @@
 #   scripts/cosign-key [directory]
 #
 # The private key, cosign.key, encrypted with a password that it asks for
-# (or COSIGN_PASSWORD), stays in the directory, ~/.config/ledger if
+# (or COSIGN_PASSWORD), stays in the directory, ~/.config/kvittert if
 # not given. The public key, cosign.pub, is put there and in
 # deploy/server/cosign.pub, which servers check with: commit it, and send it
 # to the servers as deploy/server/README.md tells.
@@ -19,7 +19,7 @@ if (($# > 1)) || [[ ${1:-} == -* ]]; then
     echo "usage: $0 [directory]" >&2
     exit 2
 fi
-dir=${1:-$HOME/.config/ledger}
+dir=${1:-$HOME/.config/kvittert}
 if [[ -e $dir/cosign.key ]]; then
     echo "There is a key in $dir/cosign.key already. Images signed with it would no longer be" >&2
     echo "taken by the servers with another: move it away first if a new one is what you want." >&2

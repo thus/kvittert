@@ -9,7 +9,7 @@
 // Who signs in is Ada, or SIGN_IN as the email, the password and the name, separated by tabs.
 import { chromium, type Page } from '@playwright/test'
 
-const app = process.env.LEDGER_URL ?? ''
+const app = process.env.KVITTERT_URL ?? ''
 const [task, given = ''] = process.argv.slice(2)
 const [email = '', password = '', name = ''] = (
   process.env.SIGN_IN ?? 'ada@example.test\tpassword\tAda Admin'
@@ -69,7 +69,7 @@ try {
   } else {
     await page.getByRole('banner').getByText(name, { exact: true }).waitFor()
     const cookies = await context.cookies()
-    const session = cookies.find(({ name }) => name.endsWith('ledger_session'))
+    const session = cookies.find(({ name }) => name.endsWith('kvittert_session'))
     check(session?.secure === true, 'the session is kept to HTTPS')
     if (task === 'make') await make(page)
     else if (task === 'saw') {

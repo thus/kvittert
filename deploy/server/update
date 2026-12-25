@@ -18,7 +18,7 @@ image=$(sed -n 's/^APP_IMAGE=//p' <<<"$settings")
 # With Dex, as ./up has it, for it to be looked at below too.
 if [[ $(sed -n 's/^DEX=//p' <<<"$settings") == 1 ]]; then export COMPOSE_PROFILES=dex; fi
 if [[ $image != */* ]]; then
-    echo "APP_IMAGE in $PWD/.env is to be an image in a registry, such as ghcr.io/owner/ledger:stable." >&2
+    echo "APP_IMAGE in $PWD/.env is to be an image in a registry, such as ghcr.io/owner/kvittert:stable." >&2
     exit 1
 fi
 app=$(docker compose ps -aq app)

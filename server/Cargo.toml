@@ -1,5 +1,5 @@
 [package]
-name = "ledger"
+name = "kvittert"
 description = "Accounts for a parents' council: what comes in and goes out, with the receipts"
 version.workspace = true
 edition.workspace = true

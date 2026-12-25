@@ -8,7 +8,7 @@
 #   of COSIGN_PUBLIC_KEY, and by its digest, which it keeps in RUN_IMAGE;
 #   and only if it was published no earlier than the one that runs, unless
 #   --allow-older is given, to go back to it on purpose;
-# - has the server connect as a role of its own, ledger, which
+# - has the server connect as a role of its own, kvittert, which
 #   owns the database and all in it but is no superuser (app-role.sql);
 # - backs up the database before a new image of the server starts;
 # - starts what is not running or has changed, and has Caddy read its
@@ -123,7 +123,7 @@ is_name() {
     [[ $1 =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*$ ]]
 }
 if ! is_name "$(value APP_HOST)"; then
-    echo "APP_HOST in $PWD/.env is a name alone, such as ledger.example.com." >&2
+    echo "APP_HOST in $PWD/.env is a name alone, such as kvittert.example.com." >&2
     exit 1
 fi
 read -ra aliases <<<"$(value APP_ALIASES)"
@@ -148,7 +148,7 @@ for alias in "${aliases[@]}"; do
 done
 # As in compose.yaml. Labelled by scripts/deploy and scripts/publish.
 image=$(value APP_IMAGE)
-image=${image:-ledger:deploy}
+image=${image:-kvittert:deploy}
 # Set by scripts/deploy.
 if [[ -n ${SENT_IMAGE:-} && $SENT_IMAGE != "$image" ]]; then
     echo "What was sent is $SENT_IMAGE, but APP_IMAGE in $PWD/.env is $image." >&2
@@ -222,7 +222,7 @@ if [[ $image == */* ]]; then
         # older image, signed as it was published back then, may be pushed
         # as the tag again by whoever can push, but is not gone back to
         # unless that is what is wanted. 0 if signed before there was this.
-        published=$({ grep -oE '"ledger\.published":"[0-9]+"' <<<"$signed" || true; } |
+        published=$({ grep -oE '"kvittert\.published":"[0-9]+"' <<<"$signed" || true; } |
             tr -dc '0-9\n' | sort -n | tail -n 1)
         published=${published:-0}
         ran_published=$(value RUN_PUBLISHED)
@@ -249,11 +249,11 @@ fi
 [[ $(value RUN_IMAGE) == "$run" ]] || set_value RUN_IMAGE "$run"
 image=$run
 
-[[ -n $(value BACKUP_DIR) ]] || set_value BACKUP_DIR ~/ledger-backups
+[[ -n $(value BACKUP_DIR) ]] || set_value BACKUP_DIR ~/kvittert-backups
 [[ -n $(value BACKUP_USER) ]] || set_value BACKUP_USER "$(id -u):$(id -g)"
 backups=$(value BACKUP_DIR)
 if [[ $backups != /* ]]; then
-    echo "BACKUP_DIR in $PWD/.env is to be a whole path, such as $HOME/ledger-backups." >&2
+    echo "BACKUP_DIR in $PWD/.env is to be a whole path, such as $HOME/kvittert-backups." >&2
     exit 1
 fi
 mkdir -p "$backups"
@@ -265,7 +265,7 @@ for secret in postgres-password app-password; do
         head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' >"secrets/$secret"
     fi
 done
-printf 'postgres://ledger:%s@postgres/ledger\n' "$(<secrets/app-password)" >secrets/database-url
+printf 'postgres://kvittert:%s@postgres/kvittert\n' "$(<secrets/app-password)" >secrets/database-url
 if [[ -n $dex ]]; then
     if [[ ! -s secrets/dex-oidc-client-secret ]]; then
         head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' >secrets/dex-oidc-client-secret
@@ -314,7 +314,7 @@ psql() {
         psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres
 }
 psql <app-role.sql
-printf "alter user postgres password '%s';\nalter user ledger password '%s';\n" \
+printf "alter user postgres password '%s';\nalter user kvittert password '%s';\n" \
     "$(<secrets/postgres-password)" "$(<secrets/app-password)" | psql
 
 # Also if there is no container, as after `docker compose down`, but not
@@ -323,7 +323,7 @@ app=$(docker compose ps -aq app)
 runs=${app:+$(docker inspect -f '{{.Image}}' "$app")}
 if [[ $runs != "$(docker image inspect -f '{{.Id}}' "$image")" ]]; then
     # As the server's role, which needs no password over the socket.
-    filled=$(docker compose exec -T postgres psql -X -At -U ledger -d ledger \
+    filled=$(docker compose exec -T postgres psql -X -At -U kvittert -d kvittert \
         -c "select pg_catalog.to_regclass('public.organizations') is not null")
     if [[ $filled == t ]]; then
         dump=$(docker compose --progress quiet run --rm --no-deps -T backup now)
@@ -348,7 +348,7 @@ if ! out=$(docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfi
     exit 1
 fi
 
-docker image prune -f --filter label=ledger.deploy >/dev/null
+docker image prune -f --filter label=kvittert.deploy >/dev/null
 
 # The rest works by now, or will in a while, but for what is told of here.
 troubles=()
@@ -386,7 +386,7 @@ for name in "$host" "${aliases[@]}"; do
     if within "$((left > 0 ? left : 0))" has_certificate "$name"; then continue; fi
     troubles+=("There is no certificate for $name yet. The name has to point at this server, and ports 80 and 443 to be open from the internet. Caddy goes on trying; \"docker compose logs caddy\" tells what is wrong.")
 done
-# Where the server reaches it, LEDGER_OIDC_INTERNAL_URL in compose.yaml.
+# Where the server reaches it, KVITTERT_OIDC_INTERNAL_URL in compose.yaml.
 if [[ -n $dex ]] && ! within 30 answers "https://$host/dex" http://dex:5556/dex; then
     troubles+=("Nobody can sign in at Dex yet: https://$host/dex does not answer. \"docker compose logs dex\" may tell why.")
 fi

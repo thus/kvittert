@@ -43,7 +43,7 @@
 #   does not start is told of each time, until one goes back to another; and
 #   that Dex not running is told of too.
 #
-# The stack is the project ledger-server-test, at https://ledger.test
+# The stack is the project kvittert-server-test, at https://kvittert.test
 # on its own network, with Caddy's own certificates (local_certs), Dex with
 # the people of deploy/test/dex.yaml as the organization's provider, and
 # Caddy on random ports of loopback. scripts/deploy gets its ssh options as
@@ -52,11 +52,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-PROJECT=ledger-server-test
-TARGET=ledger-server-test-target
+PROJECT=kvittert-server-test
+TARGET=kvittert-server-test-target
 # Not that of a server that may run here.
-IMAGE=ledger:server-test
-REGISTRY=ledger-server-test-registry
+IMAGE=kvittert:server-test
+REGISTRY=kvittert-server-test-registry
 REGISTRY_IMAGE=registry:3.0.0@sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e
 PLAYWRIGHT_IMAGE=$(awk '$1 == "image:" && $2 ~ /playwright/ { print $2; exit }' compose.test.yaml)
 DEX_IMAGE=$(awk '$1 == "image:" && $2 ~ /dex/ { print $2; exit }' compose.yaml)
@@ -72,7 +72,7 @@ tmp=$(mktemp -d)
 home=$tmp/home
 cleanup() {
     if [[ ${KEEP:-} == 1 ]]; then
-        printf '\nKept: https://ledger.test from the network %s_browsers, the server %s,\n' "$PROJECT" "$TARGET"
+        printf '\nKept: https://kvittert.test from the network %s_browsers, the server %s,\n' "$PROJECT" "$TARGET"
         printf 'and %s. Remove with: KEEP= %s --down\n' "$tmp" "$0"
         return
     fi
@@ -91,7 +91,7 @@ down() {
     docker image rm -f "$TARGET" "$IMAGE" >/dev/null 2>&1 || true
     ids=$(docker image ls --filter "reference=*/test/$REGISTRY" --format '{{.Repository}}:{{.Tag}}')
     if [[ -n $ids ]]; then xargs docker image rm -f <<<"$ids" >/dev/null; fi
-    docker image prune -f --filter label=ledger.deploy >/dev/null
+    docker image prune -f --filter label=kvittert.deploy >/dev/null
 }
 if [[ ${1:-} == --down ]]; then
     down
@@ -168,12 +168,12 @@ ends() {
     }
 }
 tells() { grep -qF -- "$1" "$told" || { cat "$told" && fail "it did not tell: $1"; }; }
-server=$home/ledger/deploy/server
-backups=$home/ledger-backups
-up() { remote ledger/deploy/server/up "$@"; }
-restore() { remote ledger/deploy/server/restore "$@"; }
+server=$home/kvittert/deploy/server
+backups=$home/kvittert-backups
+up() { remote kvittert/deploy/server/up "$@"; }
+restore() { remote kvittert/deploy/server/restore "$@"; }
 container() { printf '%s' "$PROJECT-$1-1"; }
-sql() { docker exec "$(container postgres)" psql -U postgres -d ledger -At -v ON_ERROR_STOP=1 -c "$1"; }
+sql() { docker exec "$(container postgres)" psql -U postgres -d kvittert -At -v ON_ERROR_STOP=1 -c "$1"; }
 set_env() { sed -i "s|^$1=.*|$1=$2|" "$server/.env"; }
 
 step "The first deployment tells what to fill in"
@@ -189,13 +189,13 @@ step "Deploying with settings"
 printf 'COMPOSE_PROJECT_NAME=%s\n' "$PROJECT" >>"$server/.env"
 set_env APP_IMAGE "$IMAGE"
 printf 'HTTP_PORT=127.0.0.1:\nHTTPS_PORT=127.0.0.1:\n' >>"$server/.env"
-set_env APP_HOST ledger.test
+set_env APP_HOST kvittert.test
 set_env OIDC_ISSUER http://dex.test:5556/wrong
-set_env OIDC_CLIENT_ID ledger
+set_env OIDC_CLIENT_ID kvittert
 set_env OPERATOR_EMAILS ada@example.test
-echo ledger-test-secret >"$server/secrets/oidc-client-secret"
+echo kvittert-test-secret >"$server/secrets/oidc-client-secret"
 sed -e 's|^issuer: .*|issuer: http://dex.test:5556|' -e 's|0.0.0.0:5606|0.0.0.0:5556|' \
-    -e 's|http://ledger-test.localhost:8391|https://ledger.test|' deploy/test/dex.yaml >"$home/dex.yaml"
+    -e 's|http://kvittert-test.localhost:8391|https://kvittert.test|' deploy/test/dex.yaml >"$home/dex.yaml"
 # The browsers reach Caddy and the organization's Dex on a network of their
 # own, by the public names, which the server cannot: it reaches Dex of DEX
 # on the network of the two.
@@ -204,7 +204,7 @@ services:
   caddy:
     environment: { TLS_OPTION: local_certs }
     networks:
-      browsers: { aliases: [ledger.test] }
+      browsers: { aliases: [kvittert.test] }
     depends_on:
       org-dex: { condition: service_healthy }
   org-dex:
@@ -227,14 +227,14 @@ tells 'Nobody can sign in yet: http://dex.test:5556/wrong'
 set_env OIDC_ISSUER '"http://dex.test:5556" # the provider'
 set_env BACKUP_DIR "$backups # on this disk"
 ends ok deploy
-tells 'Kvittert is at https://ledger.test.'
+tells 'Kvittert is at https://kvittert.test.'
 echo "A wrong provider is told of, and the right one is found."
 
 step "Signing in through Caddy"
 browse() {
     docker run --rm --network "${PROJECT}_browsers" --ipc host --init \
         --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/ui:/ui:ro" -w /ui \
-        -e LEDGER_URL=https://ledger.test -e SIGN_IN "$PLAYWRIGHT_IMAGE" node scripts/server-check.ts "$@"
+        -e KVITTERT_URL=https://kvittert.test -e SIGN_IN "$PLAYWRIGHT_IMAGE" node scripts/server-check.ts "$@"
 }
 browse make 'FAU Solbakken' | tee "$tmp/made.log"
 link=$(grep -o 'https://.*/invite/.*' "$tmp/made.log")
@@ -254,9 +254,9 @@ others="select count(*) from (
     union all select typowner from pg_type t join pg_namespace n on n.oid = typnamespace
         where nspname not like 'pg\\_%' and nspname <> 'information_schema'
     union all select datdba from pg_database where datname = current_database()
-) owners where owner <> 'ledger'::regrole"
+) owners where owner <> 'kvittert'::regrole"
 own_role() {
-    [[ $(<"$server/secrets/database-url") == postgres://ledger:* ]] ||
+    [[ $(<"$server/secrets/database-url") == postgres://kvittert:* ]] ||
         fail "the server does not connect as its own role"
     [[ $(app_sql 'select rolsuper or rolcreaterole or rolcreatedb or rolreplication or rolbypassrls
         from pg_roles where rolname = current_user') == f ]] || fail "the server's role may do too much"
@@ -267,10 +267,10 @@ own_role() {
         create event trigger on_ddl on ddl_command_start execute function public.on_ddl()" >/dev/null 2>&1; then
         fail "the server's role makes event triggers"
     fi
-    if docker exec "$(container postgres)" psql -X -At -U ledger -d postgres -c 'select 1' >/dev/null 2>&1; then
+    if docker exec "$(container postgres)" psql -X -At -U kvittert -d postgres -c 'select 1' >/dev/null 2>&1; then
         fail "the server's role reaches the database postgres"
     fi
-    [[ $(app_sql "select pg_get_userbyid(relowner) from pg_class where relname = '_sqlx_migrations'") == ledger ]] ||
+    [[ $(app_sql "select pg_get_userbyid(relowner) from pg_class where relname = '_sqlx_migrations'") == kvittert ]] ||
         fail "the server's role has not migrated the database"
     [[ $(sql "$others") == 0 ]] || fail "not all of the database is the server's role's"
 }
@@ -279,7 +279,7 @@ own_role
 # among the backups, which are counted below.
 old_dump=$home/elsewhere.dump
 docker exec "$(container postgres)" sh -c 'createdb -U postgres elsewhere &&
-    pg_dump -U postgres -Fc ledger | pg_restore -U postgres -d elsewhere --no-owner &&
+    pg_dump -U postgres -Fc kvittert | pg_restore -U postgres -d elsewhere --no-owner &&
     pg_dump -U postgres -Fc elsewhere && dropdb -U postgres elsewhere' >"$old_dump"
 echo "The server is no superuser, but owns all of its database."
 
@@ -292,12 +292,12 @@ caddy_port() { docker port "$(container caddy)" "$1/tcp" | cut -d: -f2; }
 ask() {
     local port
     port=$(caddy_port 443)
-    curl -sk --resolve "ledger.test:$port:127.0.0.1" "${@:2}" "https://ledger.test:$port$1"
+    curl -sk --resolve "kvittert.test:$port:127.0.0.1" "${@:2}" "https://kvittert.test:$port$1"
 }
 ready() { [[ $(ask /readyz -o /dev/null -w '%{http_code}') == 200 ]] || fail "the server is not ready"; }
 ready
-location=$(curl -s -o /dev/null -w '%{redirect_url}' -H 'Host: ledger.test' "http://127.0.0.1:$(caddy_port 80)/")
-[[ $location == https://ledger.test/ ]] || fail "HTTP goes to $location"
+location=$(curl -s -o /dev/null -w '%{redirect_url}' -H 'Host: kvittert.test' "http://127.0.0.1:$(caddy_port 80)/")
+[[ $location == https://kvittert.test/ ]] || fail "HTTP goes to $location"
 headers=$(ask / -D - -o /dev/null)
 grep -qi '^strict-transport-security:' <<<"$headers" || fail "no HSTS"
 grep -qi "^content-security-policy: default-src 'self'" <<<"$headers" || fail "not the server's CSP"
@@ -329,11 +329,11 @@ done
 set_env APP_ALIASES '" "'
 ends 'not ok' up
 tells 'is only spaces'
-set_env APP_HOST ledger.test.
+set_env APP_HOST kvittert.test.
 ends 'not ok' up
 tells 'is a name alone'
-set_env APP_HOST ledger.test
-for twice in Ledger.test 'accounts.test ACCOUNTS.test'; do
+set_env APP_HOST kvittert.test
+for twice in Kvittert.test 'accounts.test ACCOUNTS.test'; do
     set_env APP_ALIASES "\"$twice\""
     ends 'not ok' up
     tells 'is there twice'
@@ -347,22 +347,22 @@ for alias in accounts.test xn--rsregnskap-05a.test; do
     port=$(caddy_port 443)
     location=$(curl -sk --resolve "$alias:$port:127.0.0.1" -o /dev/null -w '%{http_code} %{redirect_url}' \
         "https://$alias:$port/entries/a%20b?year=2026&x=1")
-    [[ $location == '302 https://ledger.test/entries/a%20b?year=2026&x=1' ]] || fail "$alias goes to $location"
+    [[ $location == '302 https://kvittert.test/entries/a%20b?year=2026&x=1' ]] || fail "$alias goes to $location"
     location=$(curl -s -o /dev/null -w '%{redirect_url}' -H "Host: $alias" "http://127.0.0.1:$(caddy_port 80)/")
     [[ $location == "https://$alias/" ]] || fail "$alias by HTTP goes to $location"
 done
 echo "Each has a certificate and leads to the same page, and wrong ones are refused."
 
 step "Backups by themselves"
-first=("$backups"/ledger-*.dump)
+first=("$backups"/kvittert-*.dump)
 ((${#first[@]} == 1)) || fail "not one backup from the start: ${first[*]}"
 [[ $(stat -c '%u %a' "${first[0]}") == "$(id -u) 600" ]] || fail "the backup has the wrong owner or mode"
 check() { docker exec "$(container backup)" bash /backup/backup check; }
 check || fail "a new backup does not count"
 # As if it was made two days ago, and others long before.
 touch -d '2 days ago' "${first[0]}"
-touch -d '31 days ago' "$backups/ledger-20000101T000000Z.dump"
-touch -d '29 days ago' "$backups/ledger-20000102T000000Z.dump"
+touch -d '31 days ago' "$backups/kvittert-20000101T000000Z.dump"
+touch -d '29 days ago' "$backups/kvittert-20000102T000000Z.dump"
 if check; then fail "a backup of two days ago counts as of the last"; fi
 docker restart -t 1 "$(container backup)" >/dev/null
 for _ in $(seq 30); do
@@ -371,13 +371,13 @@ for _ in $(seq 30); do
 done
 check || fail "no backup is made when the last one is old"
 for _ in $(seq 10); do
-    if [[ ! -e $backups/ledger-20000101T000000Z.dump ]]; then break; fi
+    if [[ ! -e $backups/kvittert-20000101T000000Z.dump ]]; then break; fi
     sleep 1
 done
-[[ ! -e $backups/ledger-20000101T000000Z.dump ]] || fail "a backup of 31 days ago is kept"
-[[ -e $backups/ledger-20000102T000000Z.dump ]] || fail "a backup of 29 days ago is deleted"
+[[ ! -e $backups/kvittert-20000101T000000Z.dump ]] || fail "a backup of 31 days ago is kept"
+[[ -e $backups/kvittert-20000102T000000Z.dump ]] || fail "a backup of 29 days ago is deleted"
 [[ -e ${first[0]} ]] || fail "the first backup is deleted"
-rm "$backups/ledger-20000102T000000Z.dump"
+rm "$backups/kvittert-20000102T000000Z.dump"
 # With too little room.
 postgres_image=$(docker inspect -f '{{.Image}}' "$(container backup)")
 left=$(docker run --rm --network "${PROJECT}_back" --tmpfs /backups:size=16k \
@@ -412,7 +412,7 @@ echo "One at once, one when it is time, and those past their days are deleted."
 
 step "Usernames and passwords, at Dex"
 # In the quotes of the server's shell.
-dex_user() { remote "ledger/deploy/server/dex-user$(printf ' %q' "$@")"; }
+dex_user() { remote "kvittert/deploy/server/dex-user$(printf ' %q' "$@")"; }
 ends 'not ok' dex_user list
 tells 'Dex is not on here'
 set_env DEX 1
@@ -420,7 +420,7 @@ ends 'not ok' up
 tells 'DEX and OIDC_ISSUER are both set'
 for name in OIDC_ISSUER OIDC_CLIENT_ID; do set_env "$name" ''; done
 ends ok up
-tells 'Kvittert is at https://ledger.test.'
+tells 'Kvittert is at https://kvittert.test.'
 [[ $(stat -c %a "$server/dex") == *700 ]] || fail "dex/ is open"
 ends ok dex_user add Dora@Example.test 'Dora Dex' <<<'a-first-password'
 ends 'not ok' dex_user add dora@example.test 'Dora Again' <<<'a-first-password'
@@ -438,7 +438,7 @@ ends ok dex_user list
     fail "the list is $(<"$told")"
 grep -q '^  - email: "ole@example.test"$' "$server/dex/config.yaml" || fail "Dex is not told of Ole"
 issuer=$(ask /dex/.well-known/openid-configuration | tr -d '[:space:]')
-[[ $issuer == *'"issuer":"https://ledger.test/dex"'* ]] || fail "Dex does not answer through Caddy: $issuer"
+[[ $issuer == *'"issuer":"https://kvittert.test/dex"'* ]] || fail "Dex does not answer through Caddy: $issuer"
 headers=$(ask /dex/auth -D - -o /dev/null)
 grep -qi "^content-security-policy: default-src 'self'; script-src 'self' 'sha256-" <<<"$headers" ||
     fail "Dex's pages have no CSP"
@@ -449,11 +449,11 @@ SIGN_IN=$'dora@example.test\ta-first-password\tDora Dex' browse join "$link"
 ends ok dex_user password dora@example.test <<<'a-second-password'
 SIGN_IN=$'dora@example.test\ta-second-password\tDora Dex' browse saw 'FAU Solbakken'
 # Who becomes an administrator by a link made on the server, as the README has it.
-command=$(grep -o "docker compose exec app /ledger invite-administrator '.*'" "$server/README.md" | head -n 1)
+command=$(grep -o "docker compose exec app /kvittert invite-administrator '.*'" "$server/README.md" | head -n 1)
 [[ -n $command ]] || fail "the README does not tell how to let an organization back in"
-ends ok remote "cd ledger/deploy/server && ${command/exec /exec -T }"
+ends ok remote "cd kvittert/deploy/server && ${command/exec /exec -T }"
 SIGN_IN=$'dora@example.test\ta-second-password\tDora Dex' browse administers "$(grep -o '^https://.*/invite/.*' "$told")"
-ends 'not ok' remote "cd ledger/deploy/server && docker compose exec -T app /ledger invite-administrator Ukjent Kari"
+ends 'not ok' remote "cd kvittert/deploy/server && docker compose exec -T app /kvittert invite-administrator Ukjent Kari"
 tells 'there is no organization "Ukjent"'
 # What YAML would read otherwise, unquoted, and a password as it is given.
 odd=$'*Åse: Ødegård # \\æ\\'
@@ -470,7 +470,7 @@ ends ok dex_user list
 # And back to the organization's own provider, without Dex.
 set_env DEX ''
 set_env OIDC_ISSUER http://dex.test:5556
-set_env OIDC_CLIENT_ID ledger
+set_env OIDC_CLIENT_ID kvittert
 ends ok up
 [[ -z $(docker ps -aq --filter "name=^$(container dex)$") ]] || fail "Dex is left"
 echo "People added by dex-user sign in at Dex through Caddy, and DEX is refused beside another."
@@ -488,7 +488,7 @@ browse saw 'FAU Solbakken'
 
 step "A new image backs the database up first"
 old=$(docker image inspect -f '{{.Id}}' "$IMAGE")
-printf 'FROM %s\nLABEL ledger.test=new\n' "$IMAGE" | docker build -q -t "$IMAGE" - >/dev/null
+printf 'FROM %s\nLABEL kvittert.test=new\n' "$IMAGE" | docker build -q -t "$IMAGE" - >/dev/null
 ends ok up
 dump=$(sed -n 's/^Backed up the database to \(.*\)\.$/\1/p' "$told")
 [[ -n $dump && $(head -c 5 "$dump") == PGDMP ]] || fail "no backup is told of"
@@ -499,7 +499,7 @@ echo "Backed up to ${dump##*/}, and removed the old image."
 
 step "A version that does not start, and back"
 docker tag "$IMAGE" "$IMAGE-good"
-printf 'FROM %s\nENTRYPOINT ["/ledger", "health"]\n' "$IMAGE" | docker build -q -t "$IMAGE" - >/dev/null
+printf 'FROM %s\nENTRYPOINT ["/kvittert", "health"]\n' "$IMAGE" | docker build -q -t "$IMAGE" - >/dev/null
 ends 'not ok' up
 tells 'It did not start.'
 docker tag "$IMAGE-good" "$IMAGE"
@@ -535,7 +535,7 @@ running || fail "the server was left stopped as the connection was lost"
 [[ $(sql 'select name from organizations') == Ødelagt ]] || fail "an interrupted restore changed the data"
 ends ok restore --yes "$dump"
 [[ $(sql "select to_regclass('later') is null") == t ]] || fail "what the newer version added is left"
-[[ $(sql "select string_agg(datname, ' ') from pg_database where datname like 'ledger%'") == ledger ]] ||
+[[ $(sql "select string_agg(datname, ' ') from pg_database where datname like 'kvittert%'") == kvittert ]] ||
     fail "databases are left behind"
 before=$(sed -n 's/^Backed up what was there as \(.*\)\.$/\1/p' "$told")
 own_role
@@ -545,7 +545,7 @@ browse saw 'FAU Solbakken'
 # meanwhile, where what the server's role may have planted would run as it.
 sql 'alter system set log_connections = on' >/dev/null
 sql 'select pg_reload_conf()' >/dev/null
-entered() { docker logs --since "$1" "$(container postgres)" 2>&1 | grep -c 'connection authorized: user=postgres database=ledger'; }
+entered() { docker logs --since "$1" "$(container postgres)" 2>&1 | grep -c 'connection authorized: user=postgres database=kvittert'; }
 since=$(date +%s)
 for _ in $(seq 10); do
     sql 'select 1' >/dev/null
@@ -605,18 +605,18 @@ publish() {
     COSIGN_KEY=${KEY:-$home/keys/cosign.key} DOCKER_CONFIG=$tmp/docker "$tmp/repo/scripts/publish" --skip-image-updates "$published"
 }
 DOCKER_CONFIG=$tmp/docker docker login -u test --password-stdin "$registry" <<<secret >/dev/null 2>&1
-update() { remote ledger/deploy/server/update; }
+update() { remote kvittert/deploy/server/update; }
 # Commits $1 as the end of the Dockerfile.
 version() {
     printf '%s\n' "$1" >>"$tmp/repo/Dockerfile"
     git -C "$tmp/repo" -c user.name=test -c user.email=test@example.test -c commit.gpgSign=false commit -qam "$1"
 }
-runs_version() { [[ $(docker inspect -f '{{index .Config.Labels "ledger.version"}}' "$(container app)") == "$1" ]]; }
+runs_version() { [[ $(docker inspect -f '{{index .Config.Labels "kvittert.version"}}' "$(container app)") == "$1" ]]; }
 dumps() { find "$backups" -name '*.dump' | wc -l; }
 
 ends 'not ok' update
 tells 'is to be an image in a registry'
-version 'LABEL ledger.version=one'
+version 'LABEL kvittert.version=one'
 one=$(git -C "$tmp/repo" rev-parse --short HEAD)
 ends ok publish
 set_env APP_IMAGE "$published:stable"
@@ -641,7 +641,7 @@ ends ok update
 [[ $(docker inspect -f '{{.State.StartedAt}}' "$(container app)") == "$started" && $(dumps) == "$count" ]] ||
     fail "updated without a new image"
 
-version 'LABEL ledger.version=two'
+version 'LABEL kvittert.version=two'
 ends ok publish
 # With the logins in a credential store, which cosign cannot reach from its
 # container: told of, and then given as COSIGN_DOCKER_CONFIG.
@@ -696,12 +696,12 @@ ready
 # Signed with another key, or not at all: refused, and what runs goes on.
 ends ok "$tmp/repo/scripts/cosign-key" "$home/other"
 git -C "$tmp/repo" checkout -q deploy/server/cosign.pub
-version 'LABEL ledger.version=other-key'
+version 'LABEL kvittert.version=other-key'
 KEY=$home/other/cosign.key ends ok publish
 ends 'not ok' update
 tells 'which is not signed with the key in'
 runs_version two || fail "what is signed with another key runs"
-printf 'FROM %s\nLABEL ledger.version=unsigned\n' "$published:stable" |
+printf 'FROM %s\nLABEL kvittert.version=unsigned\n' "$published:stable" |
     DOCKER_CONFIG=$tmp/docker docker build -q -t "$published:stable" - >/dev/null
 DOCKER_CONFIG=$tmp/docker docker push -q "$published:stable" >/dev/null
 for run in update up; do
@@ -711,7 +711,7 @@ for run in update up; do
 done
 ready
 
-version 'ENTRYPOINT ["/ledger", "health"]'
+version 'ENTRYPOINT ["/kvittert", "health"]'
 ends ok publish
 ends 'not ok' update
 tells 'It did not start.'
@@ -734,7 +734,7 @@ ends ok up --allow-older
 runs_version one || fail "not back at the version chosen"
 ends ok update
 runs_version one || fail "left the version chosen"
-version 'LABEL ledger.version=three'
+version 'LABEL kvittert.version=three'
 sed -i '/^ENTRYPOINT .*"health"/d' "$tmp/repo/Dockerfile"
 git -C "$tmp/repo" -c user.name=test -c user.email=test@example.test -c commit.gpgSign=false commit -qam fixed
 ends ok publish

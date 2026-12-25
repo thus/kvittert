@@ -20,12 +20,12 @@ at=${BACKUP_AT:-03:15}
 # When the latest was made, in seconds; 0 if there is none.
 latest() {
     local times
-    times=$(find "$backups" -maxdepth 1 -name 'ledger-*.dump' -printf '%Ts\n' | sort -n | tail -n 1)
+    times=$(find "$backups" -maxdepth 1 -name 'kvittert-*.dump' -printf '%Ts\n' | sort -n | tail -n 1)
     printf '%s' "${times:-0}"
 }
 
 now() {
-    name=ledger-$(date -u +%Y%m%dT%H%M%SZ).dump
+    name=kvittert-$(date -u +%Y%m%dT%H%M%SZ).dump
     # Read by its owner alone.
     umask 077
     # What is cut short leaves nothing: it may be for want of space, which is
@@ -33,7 +33,7 @@ now() {
     trap 'rm -f "$backups/$name.part"' EXIT
     trap 'exit 1' INT TERM HUP
     PGPASSWORD=$(cat /run/secrets/app-password) \
-        pg_dump -h postgres -U ledger -Fc -f "$backups/$name.part" ledger
+        pg_dump -h postgres -U kvittert -Fc -f "$backups/$name.part" kvittert
     # Whole only if it can be read, and is on the disk.
     pg_restore --list "$backups/$name.part" >/dev/null
     sync "$backups/$name.part"
@@ -59,11 +59,11 @@ daily() {
         due=$(last_due)
         if (($(latest) < due)); then
             # What was killed as it was made.
-            find "$backups" -maxdepth 1 -name 'ledger-*.dump.part' -mmin +60 -delete
+            find "$backups" -maxdepth 1 -name 'kvittert-*.dump.part' -mmin +60 -delete
             # In a shell of its own, as `set -e` is off in what `if` tests.
             if name=$("$BASH" "$0" now); then
                 echo "Backed up the database to $name."
-                find "$backups" -maxdepth 1 -name 'ledger-*.dump' \
+                find "$backups" -maxdepth 1 -name 'kvittert-*.dump' \
                     -mmin "+$((keep * 24 * 60))" -print -delete
             else
                 echo "The backup failed. Trying again in ten minutes." >&2

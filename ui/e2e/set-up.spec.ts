@@ -36,7 +36,7 @@ test('makes the organization, by who the configuration names', async ({ page }) 
   }
   const path = `/api/organizations/${made.organizations[0]?.id ?? ''}/members/${made.id}`
   const data = { treasurer: true, administrator: true }
-  const answer = await page.request.put(path, { data, headers: { 'x-ledger-request': '1' } })
+  const answer = await page.request.put(path, { data, headers: { 'x-kvittert-request': '1' } })
   expect(answer.ok()).toBe(true)
   await page.goto('/settings')
   await expect(page.getByText('2910 Skyldige utlegg')).toBeVisible()

@@ -14,7 +14,7 @@ export default defineConfig({
   timeout: 120_000,
   reporter: 'list',
   use: {
-    baseURL: process.env.LEDGER_URL ?? 'http://ledger-test.localhost:8391',
+    baseURL: process.env.KVITTERT_URL ?? 'http://kvittert-test.localhost:8391',
     // What is not there by now does not come: not to wait for the whole test to time out.
     actionTimeout: 10_000,
     trace: 'retain-on-failure',

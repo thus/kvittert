@@ -46,7 +46,7 @@ test('has two accounts and an activity', async ({ page }) => {
   }
   const path = `/api/organizations/${me.organizations[0]?.id ?? ''}`
   const post = async (route: string, data: object) => {
-    const headers = { 'x-ledger-request': '1' }
+    const headers = { 'x-kvittert-request': '1' }
     const answer = await page.request.post(`${path}/${route}`, { data, headers })
     expect(answer.ok(), await answer.text()).toBe(true)
   }

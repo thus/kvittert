@@ -1,5 +1,5 @@
 //! The API against a real PostgreSQL: that of compose.test.yaml, or the one
-//! `LEDGER_TEST_DATABASE_URL` names. Each test has a database of its own,
+//! `KVITTERT_TEST_DATABASE_URL` names. Each test has a database of its own,
 //! and people sign in at a fake provider.
 
 mod bank;
@@ -18,7 +18,7 @@ use axum::{
     routing::{get, post},
 };
 use http_body_util::BodyExt;
-use ledger::{
+use kvittert::{
     AppState, MIGRATOR, REQUEST_HEADER, clean_up_once, config::Config, db, forget_operators,
     invite_administrator, router,
 };
@@ -76,14 +76,14 @@ async fn with_app(test: impl AsyncFnOnce(&App)) {
 
 /// As `with_app`, with what `configure` changes.
 async fn with_config(configure: impl FnOnce(&mut Config), test: impl AsyncFnOnce(&App)) {
-    let url = env::var("LEDGER_TEST_DATABASE_URL")
-        .unwrap_or_else(|_| "postgres://ledger:ledger@127.0.0.1:5504/postgres".to_owned());
+    let url = env::var("KVITTERT_TEST_DATABASE_URL")
+        .unwrap_or_else(|_| "postgres://kvittert:kvittert@127.0.0.1:5504/postgres".to_owned());
     let options: PgConnectOptions = url.parse().unwrap();
     let mut admin = options
         .connect()
         .await
         .expect("no test database: docker compose -f compose.test.yaml up -d --wait postgres");
-    let name = format!("ledger_test_{}", Uuid::new_v4().simple());
+    let name = format!("kvittert_test_{}", Uuid::new_v4().simple());
     sqlx::raw_sql(AssertSqlSafe(format!("create database {name}")))
         .execute(&mut admin)
         .await
@@ -93,7 +93,7 @@ async fn with_config(configure: impl FnOnce(&mut Config), test: impl AsyncFnOnce
 
     let mut config = Config {
         listen: ([127, 0, 0, 1], 0).into(),
-        public_url: "http://ledger.test".parse().unwrap(),
+        public_url: "http://kvittert.test".parse().unwrap(),
         database_url: Secret(String::new()),
         database_max_connections: 10,
         ui_dir: concat!(env!("CARGO_MANIFEST_DIR"), "/tests/ui").into(),
@@ -102,7 +102,7 @@ async fn with_config(configure: impl FnOnce(&mut Config), test: impl AsyncFnOnce
             oidc: Some(OidcConfig {
                 internal_url: None,
                 issuer: provider().await,
-                client_id: "ledger".to_owned(),
+                client_id: "kvittert".to_owned(),
                 client_secret: Secret("secret".to_owned()),
                 scopes: vec!["openid".to_owned()],
                 groups_claim: None,
@@ -111,7 +111,7 @@ async fn with_config(configure: impl FnOnce(&mut Config), test: impl AsyncFnOnce
             }),
             ..Providers::default()
         },
-        operator_emails: vec!["ada@ledger.test".to_owned()],
+        operator_emails: vec!["ada@kvittert.test".to_owned()],
     };
     configure(&mut config);
     let app = App {
@@ -128,7 +128,7 @@ async fn with_config(configure: impl FnOnce(&mut Config), test: impl AsyncFnOnce
 }
 
 /// A provider that signs in who a code names, as "nonce:kari", with a
-/// verified email of ledger.test.
+/// verified email of kvittert.test.
 async fn provider() -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let issuer = format!("http://{}", listener.local_addr().unwrap());
@@ -170,12 +170,12 @@ fn id_token(issuer: &str, name: &str, nonce: &str) -> String {
     let now = std::time::SystemTime::now();
     let claims = CoreIdTokenClaims::new(
         IssuerUrl::new(issuer.to_owned()).unwrap(),
-        vec![Audience::new("ledger".to_owned())],
+        vec![Audience::new("kvittert".to_owned())],
         (now + Duration::from_secs(60)).into(),
         now.into(),
         StandardClaims::new(SubjectIdentifier::new(name.to_owned()))
             .set_name(Some(names))
-            .set_email(Some(EndUserEmail::new(format!("{name}@ledger.test"))))
+            .set_email(Some(EndUserEmail::new(format!("{name}@kvittert.test"))))
             .set_email_verified(Some(true)),
         EmptyAdditionalClaims {},
     )
@@ -219,7 +219,7 @@ impl App {
             .get_all(header::SET_COOKIE)
             .iter()
             .filter_map(|cookie| cookie.to_str().unwrap().split(';').next())
-            .find(|cookie| cookie.starts_with("ledger_session="))
+            .find(|cookie| cookie.starts_with("kvittert_session="))
             .map(|cookie| User(cookie.to_owned()));
         (answer.location().to_owned(), session)
     }
@@ -350,7 +350,7 @@ impl App {
 /// The token in the link of an invitation, as it is `made`.
 fn token_of(made: &Value) -> String {
     let url = made["url"].as_str().unwrap();
-    url.strip_prefix("http://ledger.test/invite/")
+    url.strip_prefix("http://kvittert.test/invite/")
         .unwrap()
         .to_owned()
 }
@@ -470,7 +470,7 @@ async fn an_organization_without_administrators_gets_one_by_the_server() {
     with_app(async |app| {
         let (ada, path) = app.organization().await;
         let kari = app.join(&ada, &path, "kari", TREASURER).await;
-        let url = "http://ledger.test/".parse().unwrap();
+        let url = "http://kvittert.test/".parse().unwrap();
         let invite = async |organization: &str| {
             invite_administrator(&app.db, &url, organization, " Kari  N ").await
         };
@@ -565,7 +565,7 @@ async fn an_organization_without_administrators_gets_one_by_the_server() {
 async fn the_server_invites_only_where_it_is_clear_and_needed() {
     with_app(async |app| {
         let (ada, _) = app.organization().await;
-        let url = "http://ledger.test/".parse().unwrap();
+        let url = "http://kvittert.test/".parse().unwrap();
         let refused = async |organization: &str, name: &str| {
             let made = invite_administrator(&app.db, &url, organization, name).await;
             made.unwrap_err().to_string()
@@ -574,7 +574,7 @@ async fn the_server_invites_only_where_it_is_clear_and_needed() {
         assert!(refused("FAU Solbakken", " ").await.contains("a name"));
         app.organization_for(&ada, "Kari").await;
         let waits = refused("FAU Bakken", "Kari").await;
-        assert!(waits.contains("http://ledger.test/ledgers"), "{waits}");
+        assert!(waits.contains("http://kvittert.test/ledgers"), "{waits}");
         app.organization_of(&ada, "FAU Solbakken").await;
         assert!(refused("FAU Solbakken", "Kari").await.contains("several"));
         let made: i64 =
@@ -674,7 +674,7 @@ async fn an_organization_exists_only_for_its_members() {
         let bo = app.join(&ada, &path, "bo", ADMINISTRATOR).await;
         let kari = app.join(&ada, &path, "kari", TREASURER).await;
         let other = app.another_organization(&ada).await;
-        let nobody = User("ledger_session=made-up".to_owned());
+        let nobody = User("kvittert_session=made-up".to_owned());
 
         let body = invitation("Liv", VIEWER);
         let routes = organization_routes(&other);
@@ -785,10 +785,10 @@ async fn an_email_no_longer_configured_makes_no_organizations() {
                 .await
                 .unwrap();
         };
-        restart("ada@ledger.test").await;
+        restart("ada@kvittert.test").await;
         assert_eq!(operator().await, true);
         app.another_organization(&ada).await;
-        restart("bo@ledger.test").await;
+        restart("bo@kvittert.test").await;
         assert_eq!(operator().await, false);
         app.post(&ada, "/api/organizations", json!({"name": "FAU Bakken"}))
             .await
@@ -1122,12 +1122,12 @@ async fn an_invitation_is_used_or_withdrawn() {
 
 #[tokio::test]
 async fn who_comes_back_starts_with_no_old_sessions() {
-    let two = |config: &mut Config| config.operator_emails.push("bo@ledger.test".to_owned());
+    let two = |config: &mut Config| config.operator_emails.push("bo@kvittert.test".to_owned());
     with_config(two, async |app| {
         let (ada, path) = app.organization().await;
         // Whose session outlasts being let in, which it no longer is of use for.
         let bo = app.sign_in("bo").await;
-        forget_operators(&app.db, &["ada@ledger.test".to_owned()])
+        forget_operators(&app.db, &["ada@kvittert.test".to_owned()])
             .await
             .unwrap();
         app.get(&bo, "/api/me")
@@ -1180,7 +1180,7 @@ async fn no_session_starts_as_one_is_removed() {
 async fn an_invitation_is_kept_as_one_chooses_a_provider() {
     let two = |config: &mut Config| {
         config.providers.github = Some(GithubConfig {
-            client_id: "ledger".to_owned(),
+            client_id: "kvittert".to_owned(),
             client_secret: Secret("secret".to_owned()),
             web_url: "http://127.0.0.1:1".parse().unwrap(),
             api_url: "http://127.0.0.1:1".parse().unwrap(),
@@ -1420,7 +1420,7 @@ async fn the_ui_is_served_at_every_path_but_the_apis() {
 
 #[tokio::test]
 async fn a_database_that_never_comes_ends_the_wait() {
-    let url = "postgres://ledger@127.0.0.1:1/ledger";
+    let url = "postgres://kvittert@127.0.0.1:1/kvittert";
     let error = db::connect(url, 1, Duration::from_secs(1))
         .await
         .unwrap_err();

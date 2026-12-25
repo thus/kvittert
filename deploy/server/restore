@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Puts the database back as it was in a backup:
 #
-#   deploy/server/restore [--yes] ~/ledger-backups/ledger-….dump
+#   deploy/server/restore [--yes] ~/kvittert-backups/kvittert-….dump
 #
 # The server is stopped meanwhile. What is there now is backed up first, and
 # only replaced once all of the backup is read: if anything fails, all is as
@@ -61,15 +61,15 @@ back() {
     set +e
     trap '' HUP INT TERM PIPE
     docker compose --progress quiet start app
-    sql 'drop database if exists ledger_restored'
-    if [[ $(sql "select count(*) from pg_database where datname = 'ledger_replaced'") == 1 ]]; then
+    sql 'drop database if exists kvittert_restored'
+    if [[ $(sql "select count(*) from pg_database where datname = 'kvittert_replaced'") == 1 ]]; then
         echo "Interrupted, but the backup is in place. What was there is in $before." >&2
     else
         echo "It failed. The database is as it was." >&2
     fi
 }
 # Left by one that did not start with its backup. It is in a backup too.
-sql 'drop database if exists ledger_replaced'
+sql 'drop database if exists kvittert_replaced'
 trap back EXIT
 docker compose --progress quiet stop app
 before=$(docker compose --progress quiet run --rm --no-deps -T backup now)
@@ -77,17 +77,17 @@ echo "Backed up what was there as $before."
 
 # Into a database of its own: what newer versions have added would be left
 # in the present one, and in the way of their migrations.
-sql 'drop database if exists ledger_restored'
-sql 'create database ledger_restored owner ledger'
-in_postgres pg_restore -U ledger -d ledger_restored --no-owner --no-acl \
+sql 'drop database if exists kvittert_restored'
+sql 'create database kvittert_restored owner kvittert'
+in_postgres pg_restore -U kvittert -d kvittert_restored --no-owner --no-acl \
     --exit-on-error --single-transaction <"$dump"
 # Both or neither, with the connections there may be to the old one ended.
 docker compose exec -T -e PGOPTIONS="$options" postgres \
     psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres >/dev/null <<'SQL'
-select pg_terminate_backend(pid) from pg_stat_activity where datname = 'ledger';
+select pg_terminate_backend(pid) from pg_stat_activity where datname = 'kvittert';
 begin;
-alter database ledger rename to ledger_replaced;
-alter database ledger_restored rename to ledger;
+alter database kvittert rename to kvittert_replaced;
+alter database kvittert_restored rename to kvittert;
 commit;
 SQL
 trap - EXIT
@@ -98,5 +98,5 @@ if ! docker compose up -d --wait app; then
     docker compose logs --tail 10 app >&2
     exit 1
 fi
-sql 'drop database ledger_replaced'
+sql 'drop database kvittert_replaced'
 echo "Restored $dump."

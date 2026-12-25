@@ -4,23 +4,23 @@
 #   docker compose up -d --wait --build
 #   docker compose run --rm demo      # an organization to look at
 #
-# Then http://ledger.localhost:8390, signing in as, say,
+# Then http://kvittert.localhost:8390, signing in as, say,
 # ingrid.solberg@fau.example (password "password"). The tests have a stack
 # of their own, compose.test.yaml. Secrets here are for trials only; every
 # port is on loopback.
 
-name: ledger
+name: kvittert
 
 services:
   postgres:
     image: postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
     environment:
-      POSTGRES_USER: ledger
-      POSTGRES_PASSWORD: ledger
+      POSTGRES_USER: kvittert
+      POSTGRES_PASSWORD: kvittert
     ports: ["127.0.0.1:5503:5432"]
     volumes: ["postgres:/var/lib/postgresql"]
     healthcheck:
-      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "ledger"]
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "kvittert"]
       interval: 2s
       timeout: 3s
       retries: 30
@@ -28,13 +28,13 @@ services:
   dex:
     # The build the other projects use, for all to be tried against the same.
     image: ghcr.io/dexidp/dex@sha256:fa2bcd89c3143098a997fe3b40bfc91d84d3f33c5088506e5e0bdff43bd2a2d6
-    command: ["dex", "serve", "/etc/dex/ledger.yaml"]
-    volumes: ["./deploy/demo/dex.yaml:/etc/dex/ledger.yaml:ro"]
+    command: ["dex", "serve", "/etc/dex/kvittert.yaml"]
+    volumes: ["./deploy/demo/dex.yaml:/etc/dex/kvittert.yaml:ro"]
     ports: ["127.0.0.1:5605:5605"]
     networks:
       default:
         # One issuer URL for browsers and for the server.
-        aliases: ["dex-ledger.localhost"]
+        aliases: ["dex-kvittert.localhost"]
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:5605/healthz"]
       interval: 2s
@@ -45,12 +45,12 @@ services:
     build: .
     environment:
       # http://localhost:5190 while working on the UI (README).
-      LEDGER_PUBLIC_URL: ${LEDGER_PUBLIC_URL:-http://ledger.localhost:8390}
-      LEDGER_DATABASE_URL: postgres://ledger:ledger@postgres/ledger
-      LEDGER_OIDC_ISSUER: http://dex-ledger.localhost:5605
-      LEDGER_OIDC_CLIENT_ID: ledger
-      LEDGER_OIDC_CLIENT_SECRET: ledger-test-secret
-      LEDGER_OPERATOR_EMAILS: oidc:ingrid.solberg@fau.example
+      KVITTERT_PUBLIC_URL: ${KVITTERT_PUBLIC_URL:-http://kvittert.localhost:8390}
+      KVITTERT_DATABASE_URL: postgres://kvittert:kvittert@postgres/kvittert
+      KVITTERT_OIDC_ISSUER: http://dex-kvittert.localhost:5605
+      KVITTERT_OIDC_CLIENT_ID: kvittert
+      KVITTERT_OIDC_CLIENT_SECRET: kvittert-test-secret
+      KVITTERT_OPERATOR_EMAILS: oidc:ingrid.solberg@fau.example
     ports: ["127.0.0.1:8390:8080"]
     read_only: true
     cap_drop: [ALL]
@@ -66,12 +66,12 @@ services:
     user: node
     working_dir: /ui
     environment:
-      LEDGER_URL: ${LEDGER_PUBLIC_URL:-http://ledger.localhost:8390}
+      KVITTERT_URL: ${KVITTERT_PUBLIC_URL:-http://kvittert.localhost:8390}
       # As for the end-to-end tests of compose.test.yaml.
       # The last is Vite's, which sign-ins go back to when the UI is worked on.
       E2E_FORWARD: 8390=app:8080 5605=dex:5605 5190=app:8080
     extra_hosts:
-      ["ledger.localhost:127.0.0.1", "dex-ledger.localhost:127.0.0.1"]
+      ["kvittert.localhost:127.0.0.1", "dex-kvittert.localhost:127.0.0.1"]
     volumes: ["./ui:/ui:ro"]
     command: ["node", "demo/seed.ts"]
     depends_on:

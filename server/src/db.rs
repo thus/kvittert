@@ -20,7 +20,7 @@ pub const STARTUP_PATIENCE: Duration = Duration::from_mins(5);
 /// name resolves only once its container runs. Other errors, such as a
 /// wrong password, are final at once; any is after `patience`.
 pub async fn connect(url: &str, max_connections: u32, patience: Duration) -> Result<PgPool> {
-    let options: PgConnectOptions = url.parse().context("LEDGER_DATABASE_URL is not valid")?;
+    let options: PgConnectOptions = url.parse().context("KVITTERT_DATABASE_URL is not valid")?;
     let deadline = Instant::now() + patience;
     let mut delay = Duration::from_millis(500);
     loop {
@@ -41,7 +41,7 @@ pub async fn connect(url: &str, max_connections: u32, patience: Duration) -> Res
         if left.is_zero() {
             return Err(anyhow!(error)).context(format!(
                 "cannot connect to the database: gave up after {} seconds; is the host in \
-                 LEDGER_DATABASE_URL right?",
+                 KVITTERT_DATABASE_URL right?",
                 patience.as_secs()
             ));
         }

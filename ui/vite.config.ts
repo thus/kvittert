@@ -5,12 +5,12 @@ import type { Plugin } from 'vite'
 import { defineConfig } from 'vitest/config'
 
 // Where compose.yaml serves the application.
-const server = process.env.LEDGER_URL ?? 'http://127.0.0.1:8390'
+const server = process.env.KVITTERT_URL ?? 'http://127.0.0.1:8390'
 
 /** Ships Inter's licence, the SIL OFL 1.1, beside the font, as it asks. */
 function fontLicence(): Plugin {
   return {
-    name: 'ledger:font-licence',
+    name: 'kvittert:font-licence',
     apply: 'build',
     generateBundle() {
       const licence = './node_modules/@fontsource-variable/inter/LICENSE'

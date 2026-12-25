@@ -1,4 +1,4 @@
--- The role the server connects as, ledger, and its database of the same
+-- The role the server connects as, kvittert, and its database of the same
 -- name: no superuser, and the owner of the database and of all in it, which
 -- it needs to migrate it. Run by ./up as the superuser, postgres, each time:
 -- it makes what is missing. The password is set after.
@@ -8,15 +8,15 @@
 -- that database, but stays in the database postgres, here and in ./restore.
 set search_path = pg_catalog, pg_temp;
 
-select 'create role ledger'
-where not exists (select from pg_roles where rolname = 'ledger')
+select 'create role kvittert'
+where not exists (select from pg_roles where rolname = 'kvittert')
 \gexec
 
-alter role ledger
+alter role kvittert
     with login nosuperuser nocreatedb nocreaterole noreplication nobypassrls inherit;
 
-select 'create database ledger owner ledger'
-where not exists (select from pg_database where datname = 'ledger')
+select 'create database kvittert owner kvittert'
+where not exists (select from pg_database where datname = 'kvittert')
 \gexec
 
 -- Of the databases that are not its own, as by default anyone may.

@@ -13,7 +13,7 @@ test.beforeEach(async ({ page }, { title }) => {
     members: { id: string; name: string }[]
   }
   for (const { id } of people.members.filter((each) => each.name === name)) {
-    const headers = { 'x-ledger-request': '1' }
+    const headers = { 'x-kvittert-request': '1' }
     await page.request.delete(`${path}/members/${id}`, { headers })
   }
 })

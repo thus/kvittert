@@ -3,7 +3,7 @@
 # registry, for servers that update themselves from it
 # (deploy/server/README.md):
 #
-#   scripts/publish [--skip-image-updates] ghcr.io/owner/ledger [platform]
+#   scripts/publish [--skip-image-updates] ghcr.io/owner/kvittert [platform]
 #
 # First it looks for fixes of the images it is built and run with, by
 # scripts/pin-images --release, and stops if there are, for them to be
@@ -15,7 +15,7 @@
 # registry first.
 #
 # It is signed with cosign, by the key that scripts/cosign-key made,
-# ~/.config/ledger/cosign.key or COSIGN_KEY, whose password is asked
+# ~/.config/kvittert/cosign.key or COSIGN_KEY, whose password is asked
 # for, or is COSIGN_PASSWORD. The signature is pushed beside the image, and
 # not to the public transparency log. With it is signed when it was
 # published, by which the servers refuse to go back to an older one that is
@@ -46,7 +46,7 @@ if [[ -n $(git status --porcelain) ]]; then
     exit 1
 fi
 if $image_updates; then scripts/pin-images --release; fi
-key=${COSIGN_KEY:-$HOME/.config/ledger/cosign.key}
+key=${COSIGN_KEY:-$HOME/.config/kvittert/cosign.key}
 if [[ ! -s $key ]]; then
     echo "There is no key to sign with in $key: make one with scripts/cosign-key." >&2
     exit 1
@@ -83,7 +83,7 @@ fi
 echo "== Building the image of $commit for $platform"
 # As in scripts/deploy, with the label by which deploy/server/up removes the
 # images it replaces.
-git -c tar.umask=0022 archive HEAD | docker build -q --platform "$platform" --label ledger.deploy=true \
+git -c tar.umask=0022 archive HEAD | docker build -q --platform "$platform" --label kvittert.deploy=true \
     -t "$name:$commit" -t "$name:stable" - >/dev/null
 
 echo "== Pushing it to $name"
@@ -97,7 +97,7 @@ fi
 
 echo "== Signing $name@$digest"
 cosign sign --yes --key /cosign.key --signing-config /signing-config.json \
-    -a "ledger.published=$(date +%s)" "$name@$digest" >/dev/null
+    -a "kvittert.published=$(date +%s)" "$name@$digest" >/dev/null
 
 # Last, so that what the servers get is signed, and can always be gone back to.
 docker push -q "$name:stable" >/dev/null

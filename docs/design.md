@@ -9,7 +9,8 @@ Status: all of [what to build](#what-to-build-in-order) is built.
 ## Names
 
 People see **Kvittert**, in English too: receipted, and settled. _Regnskap_ (accounts) is only what they keep in it.
-In code it is `ledger`: the crate, the image, the database, and the settings, which begin with `LEDGER_`.
+In code it is `kvittert` too: the crate, the image, the database, and the settings, which begin with `KVITTERT_`.
+A ledger there is only what bookkeeping calls one: the general ledger, or the accounts of an organization, `/ledgers`.
 
 ## Decisions
 
@@ -57,11 +58,11 @@ Their name stays on what they recorded. Invitations made by someone who is remov
 administrator, are withdrawn if unused, and so are those made on the server (below), as they could be a way back
 in.
 
-**The first administrator** is named in the configuration, by email, as in Årshjul (`LEDGER_OPERATOR_EMAILS`).
+**The first administrator** is named in the configuration, by email, as in Årshjul (`KVITTERT_OPERATOR_EMAILS`).
 Those named there can make organizations, but see the accounts only of those they are members of.
 
 If the only administrator loses their account, nobody there can invite another. The People page therefore asks for
-a second one. **The way back in** is a command on the server, `ledger invite-administrator`, which makes a link of
+a second one. **The way back in** is a command on the server, `kvittert invite-administrator`, which makes a link of
 the same kind. It also makes a member an administrator, as it is likely the treasurer who is left. It is not in the
 application, for nobody to let themselves in there with a click; who has the server can read the database anyhow.
 The People page shows such a link, and who used it, and the log has it as made by nobody who was signed in.
@@ -289,7 +290,7 @@ An administrator can **change its name**, on the People page, and so can who mak
 It is logged, and the People page tells who did it last. The address and what IDs begin with do not follow it.
 Reports have the name of today, also those of earlier years.
 
-**Made by who runs the server**, those in `LEDGER_OPERATOR_EMAILS`, for themselves or for someone else. In the
+**Made by who runs the server**, those in `KVITTERT_OPERATOR_EMAILS`, for themselves or for someone else. In the
 latter case they get a link for its first administrator, and never have access themselves. Until that is used,
 they can make a new link in place of it, or withdraw the organization. After that they see of it only its name,
 when it was made, how many receipts it has, and how much room those take, and can change only the name. Whoever

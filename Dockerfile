@@ -13,16 +13,16 @@ COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY server server
 COPY sign-in sign-in
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,id=ledger-target,target=/src/target \
+    --mount=type=cache,id=kvittert-target,target=/src/target \
     touch server/src/main.rs server/src/lib.rs sign-in/src/lib.rs \
     && cargo build --locked --release \
-    && cp target/release/ledger /ledger
+    && cp target/release/kvittert /kvittert
 
 FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
-COPY --from=build /ledger /ledger
+COPY --from=build /kvittert /kvittert
 COPY --from=ui /ui/dist /ui
-ENV LEDGER_LISTEN=0.0.0.0:8080 LEDGER_UI_DIR=/ui
+ENV KVITTERT_LISTEN=0.0.0.0:8080 KVITTERT_UI_DIR=/ui
 EXPOSE 8080
 HEALTHCHECK --interval=5s --timeout=6s --start-period=30s --start-interval=1s --retries=3 \
-    CMD ["/ledger", "health"]
-ENTRYPOINT ["/ledger"]
+    CMD ["/kvittert", "health"]
+ENTRYPOINT ["/kvittert"]

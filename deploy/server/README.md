@@ -32,19 +32,19 @@ or with a username and password at Dex, which can run here too.
   a certificate. Keep the rest closed but SSH. Something else that has these ports, such as Årshjul's own Caddy,
   cannot be on the same address: use a server of its own, or a second address, and set `HTTP_PORT` and
   `HTTPS_PORT` in `.env` of each to its address and port, as `203.0.113.7:80`.
-- **A DNS name**, such as `ledger.example.com`, with an A record of the server's address. Add an AAAA
+- **A DNS name**, such as `kvittert.example.com`, with an A record of the server's address. Add an AAAA
   record only if the server can be reached by IPv6: Let's Encrypt prefers it.
   [Other names](#other-names) can lead to it.
 - **A client at one or more sign-in providers**: the organization's own, Google, Microsoft or GitHub. Each is
-  confidential, for the web, with the redirect URI `https://ledger.example.com/auth/callback`, and at the
-  organization's own also the post-logout redirect URI `https://ledger.example.com/signed-out`.
+  confidential, for the web, with the redirect URI `https://kvittert.example.com/auth/callback`, and at the
+  organization's own also the post-logout redirect URI `https://kvittert.example.com/signed-out`.
   [Below](#clients-at-the-providers) is how to register one at each. A provider is on only when its
   client ID and secret are set: leave the others empty to use only the organization's own. Or have
   [usernames and passwords](#usernames-and-passwords-dex) here, which needs no client.
 
 ## Clients at the providers
 
-With `ledger.example.com` as the name. For a parents' council, Google alone will often do, or Google and Microsoft.
+With `kvittert.example.com` as the name. For a parents' council, Google alone will often do, or Google and Microsoft.
 
 - **Google**: in the Google Cloud console, under _APIs & Services_, configure the OAuth consent screen (_Google
   Auth Platform_) with the audience _External_, and publish it, as otherwise only those named as testers can sign
@@ -69,20 +69,20 @@ An invitation works with any account at any of them. An email in `OPERATOR_EMAIL
 1. From a clean working tree of this repository, on a machine with Docker:
 
    ```sh
-   scripts/deploy me@ledger.example.com
+   scripts/deploy me@kvittert.example.com
    ```
 
-   It builds the image, sends it with the commit to `~/ledger` on the server, and ends by telling what to
+   It builds the image, sends it with the commit to `~/kvittert` on the server, and ends by telling what to
    fill in. Nothing is started yet.
 
-2. On the server, fill in `~/ledger/deploy/server/.env`: the DNS name, the providers, and in `OPERATOR_EMAILS`
+2. On the server, fill in `~/kvittert/deploy/server/.env`: the DNS name, the providers, and in `OPERATOR_EMAILS`
    who is to make the organization. Put the secret of each client in its file in
-   `~/ledger/deploy/server/secrets/`, such as `google-client-secret`, which are empty.
+   `~/kvittert/deploy/server/secrets/`, such as `google-client-secret`, which are empty.
 
 3. Start it:
 
    ```sh
-   ~/ledger/deploy/server/up
+   ~/kvittert/deploy/server/up
    ```
 
    It ends with the address, and tells if the provider does not answer, if there is no certificate yet, or if
@@ -93,7 +93,7 @@ An invitation works with any account at any of them. An email in `OPERATOR_EMAIL
 `.env` and `secrets/` are in no commit, and stay as they are when a new version is deployed. Only who owns them
 can read them, and administrators of the server. `up` makes the passwords of the database in `secrets/`.
 
-The server connects to PostgreSQL as a role of its own, `ledger`, which owns its database and all in it, but is
+The server connects to PostgreSQL as a role of its own, `kvittert`, which owns its database and all in it, but is
 no superuser: it cannot reach other databases, make roles or run programs on the server. The backups are made as
 that role too. The superuser, `postgres`, is for `up` and `restore`, and never goes into the server's database,
 where what the server could have put in its way would run as the superuser.
@@ -117,10 +117,10 @@ signs in there does not exist here, so take an invitation along:
 
 1. There, sign in as an administrator, and on the page _Personer_ make a link for yourself, as _Kasserer_ and
    _Administrator_. Keep it, and do not open it. It can be used for 7 days.
-2. Back it up: `docker compose exec -T postgres pg_dump -U ledger -Fc ledger >ledger.dump`. It has all the
+2. Back it up: `docker compose exec -T postgres pg_dump -U kvittert -Fc kvittert >kvittert.dump`. It has all the
    accounts and receipts: treat it as a secret, and delete it afterwards.
-3. Copy it to this server, once `up` has started it, and restore it: `./restore ledger.dump`.
-4. Open the link with this server's name instead of `http://ledger.localhost:8390`, and sign in as you will from
+3. Copy it to this server, once `up` has started it, and restore it: `./restore kvittert.dump`.
+4. Open the link with this server's name instead of `http://kvittert.localhost:8390`, and sign in as you will from
    then on. Then remove those of the trial on the page _Personer_, and invite the others.
 
 If the link has expired by then, nobody gets in: do all of it again, with a new one.
@@ -150,7 +150,7 @@ and passwords you add. Try the others first: anyone can make a Microsoft account
 the email address they already have, and then nobody here has to keep their password or give them a new one.
 There is no "forgot password": you set a new one for them.
 
-Dex is then the organization's provider, on the same name, at `https://ledger.example.com/dex`, behind
+Dex is then the organization's provider, on the same name, at `https://kvittert.example.com/dex`, behind
 Caddy, so it needs no other DNS name or certificate, and no client to register. The server itself reaches it on
 a network of the two, which has no way out: Dex reaches neither the internet nor PostgreSQL. Dex can reach the
 server there too, but only as anyone can through Caddy. `OIDC_ISSUER` is to be empty: there can be one
@@ -203,7 +203,7 @@ make it known that the image exists.
    scripts/cosign-key
    ```
 
-   It asks for a password, and makes `~/.config/ledger/cosign.key`, the private key, which is encrypted
+   It asks for a password, and makes `~/.config/kvittert/cosign.key`, the private key, which is encrypted
    with it, and `deploy/server/cosign.pub`, the public key, which you commit. Keep a copy of the private key
    and of its password, apart from each other, as with other secrets. If it is lost, make new ones, commit the
    new public key and send it to the server (step 4) before you publish with the new key.
@@ -212,7 +212,7 @@ make it known that the image exists.
    make one with `write:packages`. For the server, whose Docker keeps it in clear text in
    `~/.docker/config.json`, make one that can read this package and nothing else: a classic token can only be
    limited by scope, not by package, so it is made by an account of its own.
-   1. Make a GitHub account for the server, such as `ledger-server`, with an email of yours, and
+   1. Make a GitHub account for the server, such as `kvittert-server`, with an email of yours, and
       two-factor authentication. It has no repositories, and is in no organization.
    2. On the package's page at GitHub, under _Package settings_, _Manage access_, add that account with the
       role _Read_.
@@ -231,7 +231,7 @@ make it known that the image exists.
 3. **Push the image**, from a clean working tree, after `scripts/check`:
 
    ```sh
-   scripts/publish ghcr.io/owner/ledger
+   scripts/publish ghcr.io/owner/kvittert
    ```
 
    Add `linux/arm64` after the name for such a server. It asks for the password of the key, or takes it from
@@ -240,19 +240,19 @@ make it known that the image exists.
 4. **Send this directory** to the server, with `cosign.pub`, as whoever is to run it there and may use Docker:
 
    ```sh
-   git archive HEAD deploy/server | ssh me@ledger.example.com 'mkdir -p ledger && tar -x -C ledger'
+   git archive HEAD deploy/server | ssh me@kvittert.example.com 'mkdir -p kvittert && tar -x -C kvittert'
    ```
 
-5. **Start it** on the server with `~/ledger/deploy/server/up`, which makes `.env` and tells what to fill
-   in, as above. Set `APP_IMAGE=ghcr.io/owner/ledger:stable` too, and run it again. The public key is
+5. **Start it** on the server with `~/kvittert/deploy/server/up`, which makes `.env` and tells what to fill
+   in, as above. Set `APP_IMAGE=ghcr.io/owner/kvittert:stable` too, and run it again. The public key is
    `cosign.pub` in this directory, or where `COSIGN_PUBLIC_KEY` in `.env` says.
 
 6. **Turn on the timer** on the server, with the name of that user after the `@`:
 
    ```sh
-   sudo cp ~/ledger/deploy/server/systemd/* /etc/systemd/system/
+   sudo cp ~/kvittert/deploy/server/systemd/* /etc/systemd/system/
    sudo systemctl daemon-reload
-   sudo systemctl enable --now "ledger-update@$USER.timer"
+   sudo systemctl enable --now "kvittert-update@$USER.timer"
    ```
 
 From then on, `scripts/publish` is all it takes: **what it pushes is in use within ten minutes**, after a backup
@@ -263,17 +263,17 @@ set to another. Nor is one published before the one that runs, by when it was si
 could otherwise push an older signed image as `stable` again, with the flaws it had. `scripts/deploy` sends its
 image over SSH, and nothing of it is checked.
 
-- **See how it went**: `journalctl -u 'ledger-update@*'`. `systemctl --failed` lists it as long as
+- **See how it went**: `journalctl -u 'kvittert-update@*'`. `systemctl --failed` lists it as long as
   something is wrong, such as a token that has expired: run `docker login` on the server with a new one. If a
   new version does not start, the application is away until someone sees to it, so have a service watch
-  `https://ledger.example.com/readyz`.
-- **Update at once**: `~/ledger/deploy/server/update`.
+  `https://kvittert.example.com/readyz`.
+- **Update at once**: `~/kvittert/deploy/server/update`.
 - **Go back, or stay at a version**: set `APP_IMAGE` to the tag of its commit, such as
-  `ghcr.io/owner/ledger:1a2b3c4`, and go on as under [Running it](#running-it) with `./up`, or
+  `ghcr.io/owner/kvittert:1a2b3c4`, and go on as under [Running it](#running-it) with `./up`, or
   `./up --allow-older` if it was published before the one that runs. Set it to
   `stable` again and run `./up` to follow new versions, once there is one that works. A tag that is another
   image than the one that runs, as after `update` found one that is not signed, is checked again at each `./up`.
-- **Pause it**: `sudo systemctl disable --now "ledger-update@$USER.timer"`, and `enable --now` to go on.
+- **Pause it**: `sudo systemctl disable --now "kvittert-update@$USER.timer"`, and `enable --now` to go on.
   An application that is stopped with `docker compose stop` is left so too.
 - **What is in this directory is not in the image**: if a new version has changes in `deploy/server`, do step 4
   again and run `./up`, before pushing the image. That is also how new versions of Caddy and PostgreSQL come. If
@@ -281,10 +281,10 @@ image over SSH, and nothing of it is checked.
 
 ## Running it
 
-Commands are for the server, in `~/ledger/deploy/server`.
+Commands are for the server, in `~/kvittert/deploy/server`.
 
 - **Update**: unless it [updates itself](#updating-itself-from-a-registry), check out the version to have, and
-  run `scripts/deploy me@ledger.example.com` again. The database is backed up before the new version
+  run `scripts/deploy me@kvittert.example.com` again. The database is backed up before the new version
   starts. The application is away for some seconds.
 - **Go back to an earlier version**: if the database has changed since, the earlier version will not start with
   it. Deploy that version, which then tells that it does not start, restore the backup that was
@@ -300,12 +300,12 @@ Commands are for the server, in `~/ledger/deploy/server`.
   and tell them what you see and can change.
   Backups are of all organizations at once, and `restore` puts all of them back.
 - **Let an organization back in**, if all its administrators have lost their access: make a link for a new one with
-  `docker compose exec app /ledger invite-administrator 'FAU Solbakken' 'Kari Nordmann'`, and send it to them
+  `docker compose exec app /kvittert invite-administrator 'FAU Solbakken' 'Kari Nordmann'`, and send it to them
   alone. It works once, within 7 days, also for who is a member already. First make sure, some other way, that
   they are who the organization wants: whoever uses it gets to see and run all of its accounts. The others there
   see on the page _Personer_ that it came from you.
 - **See how it is**: `docker compose ps`. All are to be `healthy`. If `backup` is not, there is no backup of the
-  last day, and `docker compose logs backup` tells why. `https://ledger.example.com/readyz` answers 200
+  last day, and `docker compose logs backup` tells why. `https://kvittert.example.com/readyz` answers 200
   while the application and its database work, for a service that watches it.
 - **Caddy** runs as a user of its own (10001), not root, with no capabilities, and can write only its volumes
   `caddy-data` and `caddy-config`, which `up` gives to that user.
@@ -330,14 +330,14 @@ has a fix of security that matters here.
 ## Backups
 
 Every night at `BACKUP_AT`, and as soon as it runs again if it was off then, the database is written to
-`~/ledger-backups`, and kept for `BACKUP_KEEP_DAYS`. It holds all there is: the accounts,
+`~/kvittert-backups`, and kept for `BACKUP_KEEP_DAYS`. It holds all there is: the accounts,
 the receipts, and who has access. Treat the backups as secrets.
 
 **They are on the same disk as what they are backups of.** Have them somewhere else too, such as by copying them
 from another machine each day:
 
 ```sh
-rsync -a me@ledger.example.com:ledger-backups/ ledger-backups/
+rsync -a me@kvittert.example.com:kvittert-backups/ kvittert-backups/
 ```
 
 or with the backups of the whole server that most providers offer. Keep a copy of `.env`, of the
@@ -346,7 +346,7 @@ or with the backups of the whole server that most providers offer. Keep a copy o
 To go back to a backup:
 
 ```sh
-./restore ~/ledger-backups/ledger-20260120T021500Z.dump
+./restore ~/kvittert-backups/kvittert-20260120T021500Z.dump
 ```
 
 It asks first, stops the application meanwhile, and backs up what is there now, so that it can be undone the

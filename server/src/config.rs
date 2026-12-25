@@ -1,4 +1,4 @@
-//! Configuration, from `LEDGER_*` environment variables.
+//! Configuration, from `KVITTERT_*` environment variables.
 
 use std::{net::SocketAddr, path::PathBuf, time::Duration};
 
@@ -7,7 +7,7 @@ use sign_in::config::{Groups, Providers, Secret, Vars};
 use url::Url;
 
 /// What the names of the variables start with.
-pub const PREFIX: &str = "LEDGER";
+pub const PREFIX: &str = "KVITTERT";
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -35,18 +35,18 @@ impl Config {
         let session_hours: u64 = vars.parsed("SESSION_HOURS", 8)?;
         ensure!(
             (1..=24 * 7).contains(&session_hours),
-            "LEDGER_SESSION_HOURS must be from 1 to 168"
+            "KVITTERT_SESSION_HOURS must be from 1 to 168"
         );
         let database_max_connections: u32 = vars.parsed("DATABASE_MAX_CONNECTIONS", 16)?;
         ensure!(
             (1..=1000).contains(&database_max_connections),
-            "LEDGER_DATABASE_MAX_CONNECTIONS must be from 1 to 1000"
+            "KVITTERT_DATABASE_MAX_CONNECTIONS must be from 1 to 1000"
         );
         let providers = Providers::from_vars(vars, Groups::Unused)?;
         let operator_emails = providers.emails(vars, "OPERATOR_EMAILS")?;
         ensure!(
             !operator_emails.is_empty(),
-            "LEDGER_OPERATOR_EMAILS names nobody, so there would be nobody to make \
+            "KVITTERT_OPERATOR_EMAILS names nobody, so there would be nobody to make \
              organizations and invite others"
         );
         Ok(Self {
@@ -68,8 +68,8 @@ mod tests {
 
     fn config(set: &[(&str, &str)]) -> Result<Config> {
         let map = [
-            ("PUBLIC_URL", "https://ledger.test"),
-            ("DATABASE_URL", "postgres://ledger.test/ledger"),
+            ("PUBLIC_URL", "https://kvittert.test"),
+            ("DATABASE_URL", "postgres://kvittert.test/kvittert"),
             ("GOOGLE_CLIENT_ID", "id"),
             ("GOOGLE_CLIENT_SECRET", "secret"),
         ]
@@ -82,7 +82,7 @@ mod tests {
     #[test]
     fn someone_is_to_make_the_organization() {
         let error = config(&[]).unwrap_err().to_string();
-        assert!(error.contains("LEDGER_OPERATOR_EMAILS"), "{error}");
+        assert!(error.contains("KVITTERT_OPERATOR_EMAILS"), "{error}");
         let config = config(&[("OPERATOR_EMAILS", "google:Ada@Gmail.com")]).unwrap();
         assert_eq!(config.operator_emails, ["google:ada@gmail.com"]);
         assert_eq!(config.session_lifetime, Duration::from_hours(8));
@@ -90,7 +90,7 @@ mod tests {
 
     #[test]
     fn numbers_are_within_reason() {
-        let emails = ("OPERATOR_EMAILS", "ada@ledger.test");
+        let emails = ("OPERATOR_EMAILS", "ada@kvittert.test");
         for wrong in [
             ("SESSION_HOURS", "0"),
             ("SESSION_HOURS", "169"),

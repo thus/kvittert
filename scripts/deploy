@@ -2,7 +2,7 @@
 # Deploys the commit checked out to a server with Docker, over SSH, as
 # deploy/server/README.md describes: builds the image of the commit here,
 # for the server's architecture, and loads it there, puts the commit in
-# ~/ledger there, and runs deploy/server/up, which tells what to fill in
+# ~/kvittert there, and runs deploy/server/up, which tells what to fill in
 # the first time. Run it again to update; the data and settings stay.
 #
 #   scripts/deploy [--skip-image-updates] user@host [ssh option...]
@@ -12,7 +12,7 @@
 # committed; --skip-image-updates goes on without.
 #
 # The options after the host go to ssh, each an argument of its own, such as
-# -p 2222 -i ~/.ssh/ledger; or put them in ~/.ssh/config.
+# -p 2222 -i ~/.ssh/kvittert; or put them in ~/.ssh/config.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -40,9 +40,9 @@ fi
 if $image_updates; then scripts/pin-images --release; fi
 commit=$(git rev-parse --short HEAD)
 # A name of its own until it is in place, as others may build meanwhile.
-image=ledger:$commit-$$
+image=kvittert:$commit-$$
 # As APP_IMAGE in .env there, if that is set.
-place=${APP_IMAGE:-ledger:deploy}
+place=${APP_IMAGE:-kvittert:deploy}
 bundle=$(mktemp)
 trap 'rm -f "$bundle"; docker image rm "$image" >/dev/null 2>&1 || true' EXIT
 
@@ -52,7 +52,7 @@ echo "== Building the image of $commit for linux/$arch"
 # label lets deploy/server/up remove the images it replaces.
 # The modes are those of most working trees, for what is built already to
 # be used again.
-git -c tar.umask=0022 archive HEAD | docker build -q --platform "linux/$arch" --label ledger.deploy=true \
+git -c tar.umask=0022 archive HEAD | docker build -q --platform "linux/$arch" --label kvittert.deploy=true \
     -t "$image" - >/dev/null
 
 echo "== Sending it to $target"
@@ -62,12 +62,12 @@ docker save "$image" | gzip |
 echo "== Sending $commit"
 git bundle create -q "$bundle" HEAD
 remote 'set -e
-    cat >ledger.bundle
-    git init -q ledger
-    cd ledger
-    git fetch -q ../ledger.bundle HEAD
+    cat >kvittert.bundle
+    git init -q kvittert
+    cd kvittert
+    git fetch -q ../kvittert.bundle HEAD
     git -c advice.detachedHead=false checkout -q --force FETCH_HEAD
-    rm ../ledger.bundle' <"$bundle"
+    rm ../kvittert.bundle' <"$bundle"
 
 echo "== Starting it"
-remote "SENT_IMAGE=$place ledger/deploy/server/up"
+remote "SENT_IMAGE=$place kvittert/deploy/server/up"

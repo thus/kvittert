@@ -5,7 +5,7 @@ import { banner, expectSound, fillSignIn, pick, PNG } from './pages.ts'
 // Of organizations of Tone's own, from nothing.
 test.use({ storageState: { cookies: [], origins: [] } })
 
-const headers = { 'x-ledger-request': '1' }
+const headers = { 'x-kvittert-request': '1' }
 
 /** Sends `data`, and gives the ID of what it made. */
 async function send(page: Page, method: 'POST' | 'PUT', path: string, data: object) {

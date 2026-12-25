@@ -2,7 +2,7 @@
 // nothing if there is one. Run by `docker compose run --rm demo`.
 import forward from '../e2e/forward.ts'
 
-const app = process.env.LEDGER_URL ?? 'http://ledger.localhost:8390'
+const app = process.env.KVITTERT_URL ?? 'http://kvittert.localhost:8390'
 
 const OPERATOR = 'ingrid.solberg'
 const others = [
@@ -73,7 +73,7 @@ async function keepBooks(organization: string, cookie: string): Promise<void> {
       method: 'POST',
       headers: {
         cookie,
-        'x-ledger-request': '1',
+        'x-kvittert-request': '1',
         'content-type': file ? 'application/pdf' : 'application/json',
       },
       body: file ? body : JSON.stringify(body),
@@ -218,7 +218,7 @@ try {
   const call = async (method: string, path: string, body?: unknown): Promise<unknown> => {
     const response = await fetch(new URL(path, app), {
       method,
-      headers: { cookie, 'x-ledger-request': '1', 'content-type': 'application/json' },
+      headers: { cookie, 'x-kvittert-request': '1', 'content-type': 'application/json' },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     })
     const text = await response.text()
